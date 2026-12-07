@@ -1,0 +1,87 @@
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { orgScope, type SessionUser } from "../auth/access";
+import * as s from "../db/schema";
+import type { Reader } from "./context";
+
+export async function registry(db: Reader, actor: SessionUser) {
+  const [plots, farmers, versions, geometryVersions, models, jobs, seasons, suppliers, vehicles] = await Promise.all([
+    db.select().from(s.plots).where(orgScope(s.plots.organizationId, actor)),
+    db.select().from(s.farmers).where(orgScope(s.farmers.organizationId, actor)),
+    db.selectDistinctOn([s.plotVersions.plotId], {
+      plotId: s.plotVersions.plotId, version: s.plotVersions.version,
+    }).from(s.plotVersions).where(orgScope(s.plotVersions.organizationId, actor))
+      .orderBy(s.plotVersions.plotId, desc(s.plotVersions.version)),
+    db.selectDistinctOn([s.plotVersions.plotId], { plotId: s.plotVersions.plotId, createdAt: s.plotVersions.createdAt })
+      .from(s.plotVersions).where(and(orgScope(s.plotVersions.organizationId, actor),
+        sql`${s.plotVersions.attributes}->>'geometryChanged' is distinct from 'false'`))
+      .orderBy(s.plotVersions.plotId, desc(s.plotVersions.version)),
+    db.selectDistinctOn([s.mlAnalysisResults.plotId], {
+      id: s.mlAnalysisResults.id, plotId: s.mlAnalysisResults.plotId, modelStatus: s.mlAnalysisResults.modelStatus,
+      analyzedAt: s.mlAnalysisResults.analyzedAt, modAConf: s.mlAnalysisResults.modAConf,
+      evidenceId: s.mlAnalysisResults.evidenceId, adapterMode: s.mlAnalysisResults.adapterMode,
+      provenance: s.mlAnalysisResults.provenance, jobStartedAt: s.analysisJobs.startedAt,
+    }).from(s.mlAnalysisResults)
+      .leftJoin(s.analysisJobs, and(eq(s.analysisJobs.id, s.mlAnalysisResults.jobId), orgScope(s.analysisJobs.organizationId, actor)))
+      .where(orgScope(s.mlAnalysisResults.organizationId, actor))
+      .orderBy(s.mlAnalysisResults.plotId, desc(s.mlAnalysisResults.analyzedAt), desc(s.mlAnalysisResults.createdAt), desc(s.mlAnalysisResults.id)),
+    db.selectDistinctOn([s.analysisJobs.plotId], {
+      plotId: s.analysisJobs.plotId, id: s.analysisJobs.id, state: s.analysisJobs.state, outcome: s.analysisJobs.outcome,
+    }).from(s.analysisJobs).where(and(orgScope(s.analysisJobs.organizationId, actor),
+      inArray(s.analysisJobs.state, ["COMPLETED", "FAILED"])))
+      .orderBy(s.analysisJobs.plotId, desc(s.analysisJobs.createdAt), desc(s.analysisJobs.id)),
+    db.select().from(s.cropSeasons).where(orgScope(s.cropSeasons.organizationId, actor)),
+    db.select().from(s.suppliers).where(orgScope(s.suppliers.organizationId, actor)),
+    db.select().from(s.vehicles).where(orgScope(s.vehicles.organizationId, actor)),
+  ]);
+  const farmerById = indexById(farmers);
+  const modelByPlot = new Map(models.map((row) => [row.plotId, row]));
+  const jobByPlot = new Map(jobs.map((row) => [row.plotId, row]));
+  const versionByPlot = new Map(versions.map((row) => [row.plotId, row]));
+  const geometryByPlot = new Map(geometryVersions.map((row) => [row.plotId, row.createdAt]));
+  return {
+    plots: plots.map((plot) => {
+      const model = modelByPlot.get(plot.id);
+      const version = versionByPlot.get(plot.id);
+      const geometryChangedAt = geometryByPlot.get(plot.id);
+      return {
+        ...plot, model, analysisJob: jobByPlot.get(plot.id), version: version?.version ?? 1,
+        stale: !!(model && geometryChangedAt && geometryChangedAt > (model.jobStartedAt ?? model.analyzedAt)),
+        farmer: farmerById.get(plot.farmerId),
+      };
+    }), farmers, seasons, suppliers, vehicles,
+  };
+}
+
+export type Registry = Awaited<ReturnType<typeof registry>>;
+export type RegistryPlot = Registry["plots"][number];
+export const indexById = <T extends { id: string }>(rows: readonly T[]) => new Map(rows.map((row) => [row.id, row]));
+
+export async function commerce(db: Reader, actor: SessionUser, seasonId?: string) {
+  const [transactions, lots, edges, intakes, ledger, quotas] = await Promise.all([
+    db.select().from(s.transactions).where(and(orgScope(s.transactions.organizationId, actor),
+      seasonId ? eq(s.transactions.seasonId, seasonId) : undefined)),
+    db.select().from(s.lots).where(and(orgScope(s.lots.organizationId, actor),
+      seasonId ? eq(s.lots.seasonId, seasonId) : undefined)),
+    db.select().from(s.lotTransfers).where(orgScope(s.lotTransfers.organizationId, actor)),
+    db.select().from(s.factoryIntakes).where(orgScope(s.factoryIntakes.organizationId, actor)),
+    db.select().from(s.stockLedger).where(and(orgScope(s.stockLedger.organizationId, actor),
+      seasonId ? eq(s.stockLedger.seasonId, seasonId) : undefined)),
+    db.select().from(s.yieldQuotas).where(and(orgScope(s.yieldQuotas.organizationId, actor),
+      seasonId ? eq(s.yieldQuotas.seasonId, seasonId) : undefined)),
+  ]);
+  const lotById = indexById(lots);
+  return {
+    transactions, lots, ledger, quotas,
+    edges: edges.filter((row) => lotById.has(row.parentLotId) && lotById.has(row.childLotId)),
+    intakes: intakes.filter((row) => lotById.has(row.lotId)),
+  };
+}
+
+export type Commerce = Awaited<ReturnType<typeof commerce>>;
+export type TxnRow = Commerce["transactions"][number];
+export type LotRow = Commerce["lots"][number];
+export type LedgerRow = Commerce["ledger"][number];
+
+export function posted(row: TxnRow) {
+  return row.status === "ACTIVE" || row.status === "SUSPECTED_DUPLICATE" && row.duplicateDecision === "DISTINCT";
+}

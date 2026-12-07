@@ -1,0 +1,18 @@
+{
+  "name": "woodsense",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": ["apps/web"],
+  "scripts": {
+    "dev": "npm run dev -w @woodsense/web",
+    "start": "npm run start -w @woodsense/web",
+    "typecheck": "npm run typecheck -w @woodsense/web",
+    "lint": "eslint --config apps/web/eslint.config.mjs apps/web database --max-warnings 0",
+    "test": "npm run test -w @woodsense/web",
+    "build": "npm run build -w @woodsense/web",
+    "db:generate": "npm run db:generate -w @woodsense/web",
+    "db:migrate": "npm run db:migrate -w @woodsense/web",
+    "db:seed": "npm run db:seed -w @woodsense/web",
+    "validate": "npm run validate -w @woodsense/web"
+  }
+}

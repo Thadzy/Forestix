@@ -1,0 +1,17 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[[100.7700, 18.7900], [100.7710, 18.7900], [100.7710, 18.7910], [100.7700, 18.7900]]]
+      },
+      "properties": {
+        "district": "อำเภอของแปลง",
+        "farmerId": "แทนที่ด้วย UUID เกษตรกรในระบบ",
+        "reason": "ตัวอย่างโครงสร้างไฟล์ GeoJSON"
+      }
+    }
+  ]
+}

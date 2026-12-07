@@ -1,0 +1,127 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import {
+  ArrowLeftRight, BarChart3, ChevronDown, CircleUserRound, ClipboardCheck, Database, FileText, GitBranch,
+  Info, LayoutDashboard, Map, Menu, ScanLine, Settings, TriangleAlert,
+} from "lucide-react";
+import { logout } from "../../app/(auth)/login/actions";
+import { navigation } from "@/shared/navigation";
+import { Button } from "./ui/button";
+import { DemoBanner } from "./demo-banner";
+import { CommandPalette } from "./command-palette";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
+
+const icons = [LayoutDashboard, Map, ScanLine, ArrowLeftRight, BarChart3, GitBranch, TriangleAlert, ClipboardCheck, Database, FileText, Settings];
+
+export function AppShell({ children, userName, roles, admin, settingsAccess, seasons, version, mode, reviewCount }: {
+  children: React.ReactNode;
+  userName: string;
+  roles: string[];
+  admin: boolean;
+  settingsAccess: boolean;
+  seasons: { code: string; name: string }[];
+  version: string;
+  mode: string;
+  reviewCount: number;
+}) {
+  const pathname = usePathname();
+  const params = useSearchParams();
+  const router = useRouter();
+  const [collapsed, setCollapsed] = useState<boolean>();
+  const [mobileNav, setMobileNav] = useState(false);
+  useEffect(() => {
+    setCollapsed(window.localStorage.getItem("woodsense.nav.v1") === null
+      ? window.matchMedia("(max-width: 1023px)").matches
+      : window.localStorage.getItem("woodsense.nav.v1") === "collapsed");
+  }, []);
+  const requestedSeason = params.get("season");
+  const season = seasons.find(({ code }) => code === requestedSeason)?.code ?? seasons[0]?.code ?? "";
+  const heading = navigation.find(({ slug }) => `/${slug}` === pathname || !!slug && pathname.startsWith(`/${slug}/`))?.label;
+  const commandPages = navigation.filter(({ slug }) => slug !== "settings" || settingsAccess);
+  const nav = (
+    <nav className="nav-list" aria-label="เมนูหลัก">
+      {navigation.map(({ slug, label, hint }, index) => {
+        if (slug === "settings" && !admin) return null;
+        const Icon = icons[index];
+        const active = pathname === `/${slug}` || !!slug && pathname.startsWith(`/${slug}/`);
+        return (
+          <Link key={slug} href={`/${slug}${season ? "?" + new URLSearchParams({ season }) : ""}`} title={hint}
+            aria-label={label} aria-current={active ? "page" : undefined} onClick={() => setMobileNav(false)}
+            className={index === 8 ? "nav-break" : undefined}>
+            <Icon aria-hidden="true" />
+            <span className="nav-label">{label}</span>
+            {slug === "review" && reviewCount > 0 && <span className="review-count" title="เคสที่มอบหมายให้คุณ">{reviewCount}</span>}
+          </Link>
+        );
+      })}
+    </nav>
+  );
+
+  function toggleNav() {
+    if (window.matchMedia("(max-width: 767px)").matches) {
+      setMobileNav(true);
+      return;
+    }
+    const next = !collapsed;
+    setCollapsed(next);
+    window.localStorage.setItem("woodsense.nav.v1", next ? "collapsed" : "expanded");
+  }
+
+  return (
+    <div className="app-shell" data-collapsed={collapsed}>
+      <a href="#content" className="skip-link">ข้ามไปยังเนื้อหา</a>
+      <aside className="sidebar" id="desktop-nav">
+        <div className="sidebar-brand" title="WoodSense">
+          <span className="nav-label">WoodSense</span><span className="rail-mark" aria-hidden="true">W</span>
+        </div>
+        {nav}
+        <footer className="sidebar-footer" title={`v0.1 · ${version} · ${mode}`}>
+          <span className="nav-label">v0.1 · {version} · {mode}</span>
+          <span className="rail-mark" aria-hidden="true">v0.1</span>
+        </footer>
+      </aside>
+      <div className="app-body" data-map-page={pathname === "/map" || undefined}>
+        <header className="topbar">
+          <Button type="button" variant="ghost" size="icon" title="สลับเมนู" aria-label="สลับเมนู" onClick={toggleNav}><Menu aria-hidden="true" /></Button>
+          <span className="topbar-title">{heading}</span>
+          <div className="topbar-controls">
+            <label className="season-control">
+              <span>ฤดูกาล</span>
+              <select className="field" aria-label="ฤดูกาล" value={season} disabled={!seasons.length} onChange={(event) => {
+                const next = new URLSearchParams(params.toString());
+                next.set("season", event.target.value);
+                router.push(pathname + "?" + next.toString());
+              }}>
+                {!seasons.length && <option value="">ยังไม่มีฤดูกาล</option>}
+                {seasons.map(({ code, name }) => <option key={code} value={code}>{name}</option>)}
+              </select>
+            </label>
+            <CommandPalette pages={commandPages} season={season} />
+            <span className="demo-pill"><Info aria-hidden="true" />DEMO</span>
+            <details className="user-menu">
+              <summary className="icon-button" title="บัญชีผู้ใช้" aria-label="บัญชีผู้ใช้">
+                <CircleUserRound aria-hidden="true" /><span>{userName}</span><ChevronDown aria-hidden="true" />
+              </summary>
+              <div className="user-popover">
+                <p>{userName}</p><p className="muted">{roles.join(" · ")}</p>
+                <form action={logout}><Button type="submit" variant="outline">ออกจากระบบ</Button></form>
+              </div>
+            </details>
+          </div>
+        </header>
+        <DemoBanner />
+        <main id="content" className={pathname === "/map" ? "map-page-content" : "page-content"}>{children}</main>
+      </div>
+      <Dialog open={mobileNav} onOpenChange={setMobileNav}>
+        <DialogContent className="mobile-nav">
+          <DialogTitle>WoodSense</DialogTitle>
+          <DialogDescription className="sr-only">เมนูหลัก</DialogDescription>
+          {nav}
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

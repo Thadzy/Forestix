@@ -1,0 +1,49 @@
+import type { PlotGeometry } from "./domain";
+
+export const statuses = {
+  model: { GREEN: ["GREEN", "green"], AMBER: ["AMBER", "amber"], RED: ["RED", "red"], NO_RESULT: ["ข้อมูลไม่พอ", "insufficient"] },
+  final: { VERIFIED_OK: ["ยืนยันแล้ว", "green"], PENDING: ["รอตรวจ", "amber"], NOT_ELIGIBLE: ["ไม่ผ่านการตรวจ", "red"], INSUFFICIENT_DATA: ["ข้อมูลไม่พอ", "insufficient"] },
+  eligibility: { ELIGIBLE: ["รับซื้อได้", "green"], PENDING_REVIEW: ["ยังไม่ยืนยันสิทธิ์", "amber"], NOT_ELIGIBLE: ["ไม่มีสิทธิ์รับซื้อ", "red"], SUSPENDED: ["ระงับสิทธิ์", "red"] },
+  risk: { LOW: ["ต่ำ", "green"], MEDIUM: ["ปานกลาง", "amber"], HIGH: ["สูง", "red"], CRITICAL: ["วิกฤต", "red"], INSUFFICIENT_DATA: ["ข้อมูลไม่พอ", "insufficient"] },
+  case: { NEW: ["เปิดใหม่", "amber"], TRIAGED: ["คัดกรองแล้ว", "amber"], IN_INVESTIGATION: ["กำลังตรวจสอบ", "amber"], RESOLVED_FALSE_POSITIVE: ["ยืนยันว่าไม่ผิดปกติ", "green"], RESOLVED_CONFIRMED: ["ยืนยันความผิดปกติ", "red"], CLOSED: ["ปิดแล้ว", "insufficient"] },
+  job: { COMPLETED: ["เสร็จแล้ว", "green"], QUEUED: ["รอวิเคราะห์", "amber"], PROCESSING: ["กำลังวิเคราะห์", "amber"], FAILED: ["วิเคราะห์ไม่สำเร็จ", "red"], CANCELLED: ["ยกเลิกแล้ว", "insufficient"] },
+  txn: { ACTIVE: ["บันทึกแล้ว", "green"], CANCELLED: ["ยกเลิกแล้ว", "insufficient"], SUSPECTED_DUPLICATE: ["อาจซ้ำ", "amber"], DUPLICATE: ["ยืนยันรายการซ้ำ", "red"], REJECTED: ["ไม่รับรายการ", "red"], PENDING_APPROVAL: ["รออนุมัติ", "amber"] },
+} as const;
+export type StatusKind = keyof typeof statuses;
+export type Tone = "green" | "amber" | "red" | "insufficient";
+export type ColorMode = "model" | "risk" | "final";
+export const colorModes: Record<ColorMode, string> = { model: "Model", risk: "Risk", final: "Final" };
+export const statusFor = (kind: StatusKind, value?: string | null): readonly [string, Tone] =>
+  (statuses[kind] as Record<string, readonly [string, Tone]>)[value ?? ""] ?? ["ข้อมูลไม่พอ", "insufficient"];
+
+export const districtNames: Record<string, string> = {
+  "Mae Charim": "แม่จริม", Pua: "ปัว", "Tha Wang Pha": "ท่าวังผา", "Wiang Sa": "เวียงสา", "Santi Suk": "สันติสุข",
+};
+export const districtLabel = (district: string) => districtNames[district] ?? district;
+export const provenanceLabels = { FORESTIX_TRAIN: "Forestix train", SYNTHETIC: "จำลอง", MOCK: "Mock model", USER: "นำเข้าโดยผู้ใช้" };
+
+export type MapPlot = {
+  id: string; code: string; district: string; areaRai: string; geometry: PlotGeometry; centroid: [number, number];
+  farmer: { id: string; code: string; name: string } | null;
+  modelStatus: string | null; finalVerifiedStatus: string; procurementEligibility: string; riskLevel: string | null;
+  provenance: keyof typeof provenanceLabels;
+};
+export type MapOverlap = {
+  geometry: PlotGeometry; squareMeters: number; percentA: number; percentB: number;
+  a: string; b: string; codeA: string; codeB: string;
+};
+
+export const quantity = (v: string | number | null | undefined, digits = 1, fixed = false) =>
+  v == null ? "—" : new Intl.NumberFormat("en", { minimumFractionDigits: fixed ? digits : 0, maximumFractionDigits: digits }).format(Number(v));
+export const percent = (v?: number | null) => v == null ? "—" : quantity(v, 1, true) + "%";
+const localDate = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Bangkok", dateStyle: "short", timeStyle: "short" });
+export const dateTime = (v?: Date | string | null) => v ? localDate.format(new Date(v)) : "—";
+export const day = (v?: Date | string | null) => dateTime(v).slice(0, 10);
+export const url = (path: string, params: Record<string, string | number | undefined | null> = {}) => {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) if (value != null && value !== "") search.set(key, String(value));
+  return path + (search.size ? "?" + search.toString() : "");
+};
+export function statusValue(plot: MapPlot, mode: ColorMode) {
+  return mode === "model" ? plot.modelStatus ?? "NO_RESULT" : mode === "risk" ? plot.riskLevel ?? "INSUFFICIENT_DATA" : plot.finalVerifiedStatus;
+}
