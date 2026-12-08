@@ -13,7 +13,9 @@ import { BusyButton } from "./feedback";
 
 export type FarmOption = { id: string; code: string; name: string };
 export type GeometryWarning = { plotCode: string; squareMeters: number; percentA: number };
-type Draft = { geometry: PlotGeometry; areaRai: number; overlaps: GeometryWarning[]; edit?: { id: string; version: number } };
+import { outsideNanWarning } from "@/shared/monitoring";
+
+type Draft = { geometry: PlotGeometry; areaRai: number; outsideNan: boolean; overlaps: GeometryWarning[]; edit?: { id: string; version: number } };
 
 export function PlotForm({ draft, close, farmers, seasons, seasonId, districts, onSave }: {
   draft: Draft; close: () => void; farmers: FarmOption[]; seasons: FarmOption[]; seasonId?: string; districts: string[];
@@ -25,6 +27,7 @@ export function PlotForm({ draft, close, farmers, seasons, seasonId, districts, 
   return <Dialog open onOpenChange={(open) => { if (!open && !busy) close(); }}><DialogContent>
     <DialogTitle>{edit ? "บันทึกขอบแปลง" : "ลงทะเบียนแปลงใหม่"}</DialogTitle>
     <DialogDescription>พื้นที่ <span className="mono">{quantity(draft.areaRai)}</span> ไร่ {edit && "· ระบบจะเก็บขอบเดิมไว้ในประวัติ"}</DialogDescription>
+    {draft.outsideNan && <p className="work-warning">{outsideNanWarning}</p>}
     <OverlapWarnings overlaps={draft.overlaps} />
     <form className="work-form" onSubmit={async (event) => {
       event.preventDefault();
@@ -64,8 +67,8 @@ export function OverlapWarnings({ overlaps }: { overlaps: GeometryWarning[] }) {
   </div></div>;
 }
 
-type Preview = { total: number; valid: number; invalid: number; errors: { row: number; error: string }[];
-  preview: { row: number; code?: string; district?: string; error?: string }[] };
+type Preview = { total: number; valid: number; invalid: number; outsideNan: number; errors: { row: number; error: string }[];
+  preview: { row: number; code?: string; district?: string; error?: string; warning?: string }[] };
 
 export function UploadForm({ close, showGeometries, onImport }: {
   close: () => void; showGeometries: (geometries: PlotGeometry[]) => void; onImport: (count: number, job: string) => void;
@@ -120,10 +123,11 @@ export function UploadForm({ close, showGeometries, onImport }: {
       </div>
       {error && <p role="alert" className="form-error">{error}</p>}
       {preview && <><p><strong>{input?.filename}</strong> · ผ่าน {quantity(preview.valid, 0)} · ต้องแก้ {quantity(preview.invalid, 0)}</p>
+        {preview.outsideNan > 0 && <p className="work-warning">{outsideNanWarning} · {quantity(preview.outsideNan, 0)} แปลง</p>}
         <div className="inline-table"><table><thead><tr><th>แถว</th><th>Plot ID</th><th>ผลตรวจ</th></tr></thead><tbody>
           {[...preview.preview, ...preview.errors.filter(({ row }) => row > preview.preview.length)].map((row) => <tr key={row.row}>
             <td className="mono">{row.row}</td><td className="mono">{"code" in row ? row.code ?? "—" : "—"}</td>
-            <td className={row.error ? "form-error" : undefined}>{row.error ? row.error : "ผ่าน"}</td>
+            <td className={row.error ? "form-error" : undefined}>{row.error ?? ("warning" in row ? row.warning : undefined) ?? "ผ่าน"}</td>
           </tr>)}
         </tbody></table></div>
         {preview.total > preview.preview.length && <small>แสดง {preview.preview.length} แถวแรกและรายการที่ต้องแก้ทั้งหมด</small>}

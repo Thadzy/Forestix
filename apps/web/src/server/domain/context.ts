@@ -1,17 +1,17 @@
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 import type { Role } from "../../shared/domain";
 import { writeAudit } from "../audit/write";
-import { orgScope, requireRole, type SessionUser } from "../auth/access";
+import { hasRole, operatorRoles, requireRole, type SessionUser } from "../auth/access";
 import { transact, type Database, type Transaction } from "../db/client";
-import { organizations, suppliers } from "../db/schema";
+import { organizations } from "../db/schema";
 import { RequestError } from "../http";
 
 export type Reader = Database | Transaction;
 export type Mutation = { actor: SessionUser; ip?: string; provenance?: "USER" | "SYNTHETIC" };
-export const plotWriters = ["ADMIN", "COMPLIANCE_OFFICER", "COLLECTOR"] as const;
-export const transactionWriters = ["ADMIN", "COMPLIANCE_OFFICER", "FACTORY", "AGGREGATOR", "COLLECTOR"] as const;
-export const detectionRoles = ["ADMIN", "COMPLIANCE_OFFICER", "REVIEWER"] as const;
+export const plotWriters = operatorRoles;
+export const transactionWriters = operatorRoles;
+export const detectionRoles = operatorRoles;
 
 export async function lockOrganization(tx: Transaction, actor: SessionUser) {
   const [org] = await tx.select({ id: organizations.id }).from(organizations)
@@ -41,27 +41,7 @@ export const ownedBy = ({ actor, provenance }: Mutation) => ({
   organizationId: actor.organizationId, createdBy: actor.id, provenance: provenance ?? "USER",
 } as const);
 
-export async function supplierNetwork(db: Reader, actor: SessionUser): Promise<Set<string> | undefined> {
-  if (actor.roles.some((role) => role !== "COLLECTOR" && role !== "AGGREGATOR")) return undefined;
-  const ids = new Set<string>();
-  if (!actor.supplierId) return ids;
-  ids.add(actor.supplierId);
-  if (actor.roles.includes("AGGREGATOR")) {
-    const children = await db.select({ id: suppliers.id }).from(suppliers)
-      .where(and(orgScope(suppliers.organizationId, actor), eq(suppliers.parentSupplierId, actor.supplierId)));
-    children.forEach(({ id }) => ids.add(id));
-  }
-  return ids;
-}
-
-export function permitsSupplierWrite(actor: SessionUser, supplierId: string, type?: string) {
-  return actor.roles.some((role) => {
-    if (role === "ADMIN" || role === "COMPLIANCE_OFFICER") return true;
-    if (actor.supplierId !== supplierId) return false;
-    if (role === "FACTORY") return type === undefined || type === "INTAKE";
-    return role === "AGGREGATOR" || role === "COLLECTOR";
-  });
-}
+export const permitsSupplierWrite = (actor: SessionUser) => hasRole(actor, operatorRoles);
 
 export const uuidQuery = z.object({ seasonId: z.uuid().optional() });
 export const pageQuery = z.object({
@@ -78,5 +58,3 @@ export const weightSql = (value: number) => kg(value).toFixed(3);
 export const missing = (message = "ไม่พบข้อมูล") => new RequestError(404, message);
 export const conflict = (message: string) => new RequestError(409, message);
 export const invalid = (message: string) => new RequestError(422, message);
-export const visiblePlot = (farmerSupplierId: string | null | undefined, network?: Set<string>) =>
-  !network || !!farmerSupplierId && network.has(farmerSupplierId);

@@ -1,9 +1,12 @@
 import type { MultiPolygon, Polygon } from "geojson";
 
-export const roleCodes = [
-  "ADMIN", "COMPLIANCE_OFFICER", "REVIEWER", "FACTORY", "AGGREGATOR", "COLLECTOR", "VIEWER",
-] as const;
+export const roleCodes = ["ADMIN", "OFFICER", "MONITOR"] as const;
 export type Role = (typeof roleCodes)[number];
+export const roleLabels: Record<Role, string> = {
+  ADMIN: "ผู้ดูแลระบบ",
+  OFFICER: "เจ้าหน้าที่ตรวจสอบ",
+  MONITOR: "ผู้ติดตาม",
+};
 
 export const anomalyTypes = [
   "DEFORESTATION_RISK", "POLYGON_OVERLAP", "YIELD_MISMATCH", "DUPLICATE_TRANSACTION",
@@ -20,7 +23,11 @@ export type AdapterMode = (typeof adapterModes)[number];
 export type JobState = (typeof jobStates)[number];
 export type PlotGeometry = Polygon | MultiPolygon;
 
-export const demoAccounts = roleCodes.map((role) => ({
-  role,
-  email: role.toLowerCase().replaceAll("_", "-") + "@demo.woodsense.test",
-}));
+export const demoAccounts = [
+  { role: "ADMIN", account: "admin", name: roleLabels.ADMIN },
+  { role: "OFFICER", account: "officer1", name: roleLabels.OFFICER + " 1" },
+  { role: "OFFICER", account: "officer2", name: roleLabels.OFFICER + " 2" },
+  { role: "MONITOR", account: "monitor", name: roleLabels.MONITOR },
+] as const;
+
+export const demoEmail = (account: string) => account + "@demo.woodsense.test";

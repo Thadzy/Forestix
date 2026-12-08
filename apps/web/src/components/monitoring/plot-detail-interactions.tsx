@@ -12,6 +12,7 @@ import type { MapPlot, MapOverlap } from "@/shared/monitoring";
 import type { PlotGeometry } from "@/shared/domain";
 import { AnalysisAction, ReviewAction, type Job } from "./plot-actions";
 import { MapCanvas } from "./map-shared";
+import { SentinelComparison } from "./sentinel-comparison";
 
 const ContextImagery = dynamic(() => import("./context-imagery"), { ssr: false, loading: () =>
   <div className="work-skeleton" aria-label="กำลังโหลดภาพดาวเทียม" style={{ height: 320 }} /> });
@@ -47,12 +48,14 @@ export function PlotMore({ href, code, geometry }: { href: string; code: string;
 
 export const detailTabs = { evidence: "หลักฐาน Forestix", imagery: "ภาพก่อน–หลัง", history: "ประวัติ" };
 export type DetailTab = keyof typeof detailTabs;
-export function PlotTabs({ tab, geometry, evidenceId, history, code }: {
+export function PlotTabs({ tab, geometry, evidenceId, history, code, id, seasonId, canRefresh }: {
   tab: DetailTab; geometry: PlotGeometry; evidenceId?: string | null; history: React.ReactNode; code: string;
+  id: string; seasonId?: string; canRefresh: boolean;
 }) {
   const [selected, setSelected] = useState<DetailTab>(tab);
   const [expanded, setExpanded] = useState(false);
   const [imageError, setImageError] = useState(false);
+  const [contextOpen, setContextOpen] = useState(false);
   const src = evidenceId ? "/api/evidence/" + evidenceId : undefined;
   return <section className="work-panel plot-tabs" id="evidence">
     <div className="tab-list" role="tablist" aria-label="หลักฐานและประวัติแปลง">
@@ -70,7 +73,13 @@ export function PlotTabs({ tab, geometry, evidenceId, history, code }: {
     </div>
     <div className="tab-content" id="plot-tab-panel" role="tabpanel" aria-labelledby={"tab-" + selected} tabIndex={0}>
       {selected === "history" && history}
-      {selected === "imagery" && <ContextImagery geometry={geometry} />}
+      {selected === "imagery" && <>
+        <SentinelComparison id={id} seasonId={seasonId} canRefresh={canRefresh} />
+        <details className="sentinel-context" onToggle={(event) => setContextOpen(event.currentTarget.open)}>
+          <summary>ภาพบริบท EOX</summary>
+          {contextOpen && <ContextImagery geometry={geometry} />}
+        </details>
+      </>}
       {selected === "evidence" && (src && !imageError ? <>
         <div className="evidence-toolbar"><span>กราฟสัญญาณดาวเทียมจากผลวิเคราะห์</span><div className="work-actions">
           <Button size="icon" variant="outline" title="ขยายหลักฐาน" aria-label="ขยายหลักฐาน" onClick={() => setExpanded(true)}><Expand /></Button>

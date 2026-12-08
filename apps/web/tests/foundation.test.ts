@@ -4,10 +4,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { analysisRoles, requireRole, type SessionUser } from "@/server/auth/access";
 import { signIn, signOut, userFromToken } from "@/server/auth/sessions";
 import { createDatabase } from "@/server/db/client";
-import { auditLogs, groundTruthLabels, mlAnalysisResults, plots } from "@/server/db/schema";
+import { auditLogs, groundTruthLabels, mlAnalysisResults, plots, systemSettings } from "@/server/db/schema";
 import { cancelJob, enqueueJob, readJob, requireCron, runJob, tickJobs } from "@/server/jobs/service";
 import { searchRecords } from "@/server/search";
-import { demoAccounts } from "@/shared/domain";
+import { demoAccounts, demoEmail } from "@/shared/domain";
 import { migrateDatabase } from "../../../database/migrate";
 import { seedDatabase, seedUuid } from "../../../database/seed";
 
@@ -15,9 +15,9 @@ const connection = createDatabase({ url: "", dataDir: "memory://" });
 const db = connection.db;
 const password = randomBytes(18).toString("base64url");
 const actor = (role: SessionUser["roles"][number]): SessionUser => ({
-  id: seedUuid("user:" + role), roles: [role], organizationId: seedUuid("organization"),
+  id: seedUuid("user:" + (role === "ADMIN" ? role : role === "OFFICER" ? "officer1" : "monitor")), roles: [role], organizationId: seedUuid("organization"),
   name: role, sessionId: seedUuid("test-session:" + role),
-  supplierId: role === "COLLECTOR" ? seedUuid("collector:0") : role === "AGGREGATOR" ? seedUuid("network:0") : null,
+  supplierId: null,
 });
 const testPlot = seedUuid("plot:G2-MC-002");
 const syntheticPlot = seedUuid("plot:PLOT-SYN-0001");
@@ -34,7 +34,7 @@ describe("PGlite foundation", () => {
   it("idempotently seeds the same counts, data provenance and distinct ground truth", async () => {
     expect(await seedDatabase(db, password)).toEqual(seeded);
     expect(seeded).toMatchObject({
-      organizations: 1, users: 7, seasons: 3, plots: 200, forestixPlots: 93, syntheticPlots: 107,
+      organizations: 1, users: 4, seasons: 3, plots: 200, forestixPlots: 93, syntheticPlots: 107,
       farmers: 120, collectors: 12, aggregatorsAndSilos: 4, factories: 1, vehicles: 15, transactions: 1000,
       evidenceFiles: 93, syntheticAnomalyLabels: 112, mlReferenceLabels: 93,
       purchases: 840, eligiblePurchases: 672,
@@ -52,27 +52,34 @@ describe("PGlite foundation", () => {
   });
 
   it("returns HTTP 403 for roles without analysis access, including on enqueue", async () => {
-    expect(() => requireRole(actor("VIEWER"), analysisRoles)).toThrow(expect.objectContaining({ status: 403 }));
-    await expect(enqueueJob(db, actor("COLLECTOR"), { plotId: testPlot }, "test")).rejects.toMatchObject({ status: 403 });
+    expect(() => requireRole(actor("MONITOR"), analysisRoles)).toThrow(expect.objectContaining({ status: 403 }));
+    await expect(enqueueJob(db, actor("MONITOR"), { plotId: testPlot }, "test")).rejects.toMatchObject({ status: 403 });
   });
 
-  it("restricts search by organization and supplier network", async () => {
+  it("restricts search by organization and allows MONITOR to read across suppliers", async () => {
     const admin = actor("ADMIN");
-    const collector = actor("COLLECTOR");
-    const visible = await searchRecords(db, collector, "F-SYN-0001");
-    const hidden = await searchRecords(db, collector, "F-SYN-0002");
+    const monitor = actor("MONITOR");
+    const visible = await searchRecords(db, monitor, "F-SYN-0001");
+    const hidden = await searchRecords(db, monitor, "F-SYN-0002");
     expect(visible.farmers).toHaveLength(1);
-    expect(hidden.farmers).toHaveLength(0);
+    expect(hidden.farmers).toHaveLength(1);
     const stranger = { ...admin, organizationId: seedUuid("another org") };
     expect(await searchRecords(db, stranger, "G2-MC-002")).toEqual({ plots: [], farmers: [] });
     expect(await searchRecords(db, admin, "%")).toEqual({ plots: [], farmers: [] });
   });
 
-  it("creates a session, returns its role and revokes it with audit events", async () => {
-    const { email } = demoAccounts.find(({ role }) => role === "REVIEWER")!;
+  it("refuses stale versions and a different RNG seed", async () => {
+    await expect(seedDatabase(db, password, 20261219)).rejects.toThrow("different seed version");
+    const [current] = await db.select().from(systemSettings).where(eq(systemSettings.key, "demo_seed"));
+    await db.insert(systemSettings).values({ ...current, id: seedUuid("a03 stale marker"), version: current.version + 1 });
+    await expect(seedDatabase(db, password)).rejects.toThrow("different seed version");
+  });
+
+  it.each(demoAccounts)("creates a session for $account, reads its role and revokes it with audit events", async ({ account, role }) => {
+    const email = demoEmail(account);
     const token = await signIn(db, { email, password }, "auth-test");
     const user = await userFromToken(token, db);
-    expect(user?.roles).toEqual(["REVIEWER"]);
+    expect(user?.roles).toEqual([role]);
     await signOut(db, user!, "auth-test");
     expect(await userFromToken(token, db)).toBeNull();
     const entries = await db.select().from(auditLogs).where(eq(auditLogs.entityId, user!.sessionId));
@@ -81,7 +88,7 @@ describe("PGlite foundation", () => {
   });
 
   it("runs each job once, appends real or no-result records and scopes access", async () => {
-    const user = actor("REVIEWER");
+    const user = actor("OFFICER");
     const job = await enqueueJob(db, user, { plotId: testPlot }, "test");
     await expect(enqueueJob(db, user, { plotId: testPlot }, "test")).rejects.toMatchObject({ status: 409 });
     await Promise.all([runJob(db, job.id, job.organizationId), runJob(db, job.id, job.organizationId)]);

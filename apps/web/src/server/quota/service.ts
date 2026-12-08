@@ -3,7 +3,7 @@ import { z } from "zod";
 import { orgScope } from "../auth/access";
 import type { Transaction } from "../db/client";
 import { yieldQuotas } from "../db/schema";
-import { audit, grams, kg, missing, ownedBy, page, pageQuery, supplierNetwork, uuidQuery, visiblePlot, weightSql, type Mutation, type Reader } from "../domain/context";
+import { audit, grams, kg, missing, ownedBy, page, pageQuery, uuidQuery, weightSql, type Mutation, type Reader } from "../domain/context";
 import { commerce, posted, registry, type Commerce, type RegistryPlot } from "../domain/data";
 import { ensureProcurement, procurement } from "../domain/policy";
 import type { SessionUser } from "../auth/access";
@@ -35,7 +35,9 @@ export function quotaSummary(plot: RegistryPlot, seasonId: string, policy: Polic
     plotId: plot.id, plotCode: plot.code, seasonId, eligibility: plot.procurementEligibility, areaRai: Number(plot.areaRai),
     capKg: kg(cap), approvedKg: kg(approved), consumedKg: kg(consumed),
     salesKg: kg(sales?.sold ?? consumed), returnsKg: kg(sales?.returned ?? 0),
-    remainingKg: kg(approved - consumed), utilizationPct: approved > 0 ? consumed / approved * 100 : null,
+    remainingKg: plot.procurementEligibility === "ELIGIBLE" ? kg(approved - consumed) : null,
+    utilizationPct: approved > 0 ? consumed / approved * 100 : null,
+    salesToCapPct: cap > 0 ? consumed / cap * 100 : null,
     overQuota: consumed > cap, ineligibleSales: consumed > 0 && saleStatus === "INELIGIBLE",
     provisionalSales: consumed > 0 && saleStatus === "PROVISIONAL",
     eligibilityLabel: plot.procurementEligibility === "PENDING_REVIEW" ? pendingEligibilityLabel : null,
@@ -63,14 +65,14 @@ export const quotaKey = (plotId: string, seasonId: string) => plotId + ":" + sea
 
 export async function listQuotas(db: Reader, actor: SessionUser, input: unknown) {
   const query = quotaQuery.parse(input);
-  const [reg, data, policy, network] = await Promise.all([
-    registry(db, actor), commerce(db, actor, query.seasonId), procurement(db, actor), supplierNetwork(db, actor),
+  const [reg, data, policy] = await Promise.all([
+    registry(db, actor), commerce(db, actor, query.seasonId), procurement(db, actor),
   ]);
   if (query.seasonId && !reg.seasons.some((season) => season.id === query.seasonId)) throw missing("ไม่พบฤดูกาล");
   const quotas = new Map(data.quotas.map((row) => [quotaKey(row.plotId, row.seasonId), row]));
   const volume = purchaseVolumes(data);
   const rows = reg.plots
-    .filter((plot) => visiblePlot(plot.farmer?.supplierId, network) && (!query.plotId || plot.id === query.plotId)
+    .filter((plot) => (!query.plotId || plot.id === query.plotId)
       && (!query.eligibility || plot.procurementEligibility === query.eligibility))
     .filter((plot) => !query.q || plot.code.toLowerCase().includes(query.q.toLowerCase()))
     .sort((a, b) => a.code.localeCompare(b.code))
@@ -81,7 +83,7 @@ export async function listQuotas(db: Reader, actor: SessionUser, input: unknown)
   if (query.plotId && !rows.length) throw missing("ไม่พบแปลงหรือฤดูกาล");
   const totals = rows.reduce((sum, row) => ({
     approvedKg: sum.approvedKg + row.approvedKg, salesKg: sum.salesKg + row.salesKg,
-    returnsKg: sum.returnsKg + row.returnsKg, remainingKg: sum.remainingKg + row.remainingKg,
+    returnsKg: sum.returnsKg + row.returnsKg, remainingKg: sum.remainingKg + (row.remainingKg ?? 0),
     overQuotaPlots: sum.overQuotaPlots + Number(row.overQuota),
     pendingEligibilityPlotSeasons: sum.pendingEligibilityPlotSeasons + Number(row.eligibility === "PENDING_REVIEW"),
   }), { approvedKg: 0, salesKg: 0, returnsKg: 0, remainingKg: 0, overQuotaPlots: 0, pendingEligibilityPlotSeasons: 0 });

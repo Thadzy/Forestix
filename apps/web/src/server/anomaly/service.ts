@@ -2,12 +2,13 @@ import { randomUUID } from "node:crypto";
 import { and, eq, inArray, lte, desc, sql } from "drizzle-orm";
 import { z } from "zod";
 import { anomalyTypes, caseTypes } from "../../shared/domain";
-import { orgScope, type SessionUser } from "../auth/access";
+import { orgScope, requireDifferentConfirmer, type SessionUser } from "../auth/access";
 import type { Database, Transaction } from "../db/client";
-import { anomalyCases, investigations, systemSettings } from "../db/schema";
-import { audit, conflict, detectionRoles, missing, mutate, ownedBy, page, pageQuery, supplierNetwork, uuidQuery, type Mutation, type Reader } from "../domain/context";
+import { anomalyCases, caseDecisions, fieldVisits, investigations, systemSettings } from "../db/schema";
+import { audit, conflict, detectionRoles, missing, mutate, ownedBy, page, pageQuery, uuidQuery, type Mutation, type Reader } from "../domain/context";
 import { commerce, registry } from "../domain/data";
 import { procurement, riskPolicy } from "../domain/policy";
+import { matchesPlotDistrict } from "../geo/pilot";
 import { assess } from "../risk/engine";
 import { storeAssessments } from "../risk/service";
 import { detect, findingKey, type Entities } from "./detectors";
@@ -19,7 +20,7 @@ const gpsSchema = z.array(z.object({
 })).max(20_000);
 export const openStatuses = ["NEW", "TRIAGED", "IN_INVESTIGATION"] as const;
 
-function legacyFinding(row: Pick<typeof anomalyCases.$inferSelect, "type" | "reasonCode">) {
+export function legacyFinding(row: Pick<typeof anomalyCases.$inferSelect, "type" | "reasonCode">) {
   return row.type === "INSUFFICIENT_DATA" && row.reasonCode === "LOW_CONFIDENCE"
     || row.type === "YIELD_MISMATCH" && row.reasonCode === "SALES_ON_INELIGIBLE_PLOT";
 }
@@ -89,24 +90,25 @@ export const anomalyQuery = pageQuery.extend(uuidQuery.shape).extend({
 
 export async function listAnomalies(db: Reader, actor: SessionUser, input: unknown) {
   const query = anomalyQuery.parse(input);
-  const [rows, reg, review, network] = await Promise.all([
+  const [rows, reg, review] = await Promise.all([
     db.select().from(anomalyCases).where(orgScope(anomalyCases.organizationId, actor)).orderBy(desc(anomalyCases.detectedAt), desc(anomalyCases.id)),
     registry(db, actor), db.select().from(investigations).where(orgScope(investigations.organizationId, actor)),
-    supplierNetwork(db, actor),
   ]);
   if (query.seasonId && !reg.seasons.some((row) => row.id === query.seasonId)) throw missing("ไม่พบฤดูกาล");
   const plots = new Map(reg.plots.map((plot) => [plot.id, plot]));
   const investigationsByCase = new Map(review.sort((a, b) => +a.createdAt - +b.createdAt).map((row) => [row.caseId, row.id]));
   const selected = rows.filter((row) => {
     const rel = row.relatedEntities as Entities;
-    return (!network || !!rel.supplierIds?.length && rel.supplierIds.every((id) => network.has(id)))
-      && (!query.id || row.id === query.id)
+    return (!query.id || row.id === query.id)
       && (query.id || query.status === "CLOSED" || !legacyFinding(row))
       && (!query.plotId || row.plotId === query.plotId || rel.plotIds?.includes(query.plotId))
       && (!query.seasonId || row.seasonId === query.seasonId || row.seasonId === null)
       && (!query.severity || row.severity === query.severity)
       && (!query.status || row.status === query.status)
-      && (!query.district || rel.plotIds?.some((id) => plots.get(id)?.district.toLowerCase() === query.district!.toLowerCase()))
+      && (!query.district || rel.plotIds?.some((id) => {
+        const plot = plots.get(id);
+        return plot && matchesPlotDistrict(plot, query.district!);
+      }))
       && (!query.q || [row.code, row.reasonCode, row.explanationTh].join(" ").toLowerCase().includes(query.q.toLowerCase()));
   });
   if (query.id && !selected.length) throw missing("ไม่พบรายการ Anomaly");
@@ -122,6 +124,7 @@ export async function listAnomalies(db: Reader, actor: SessionUser, input: unkno
 const resolution = z.object({
   status: z.enum(["TRIAGED", "IN_INVESTIGATION", "RESOLVED_FALSE_POSITIVE", "RESOLVED_CONFIRMED", "CLOSED"]),
   reason: z.string().trim().min(3).max(2000),
+  confirm: z.boolean().default(false),
 });
 
 export function resolveAnomaly(db: Database, ctx: Mutation, id: unknown, input: unknown) {
@@ -132,6 +135,15 @@ export function resolveAnomaly(db: Database, ctx: Mutation, id: unknown, input: 
     const [row] = await tx.select().from(anomalyCases).where(where).for("update");
     if (!row) throw missing("ไม่พบรายการ Anomaly");
     if (row.status === payload.status) return row;
+    const [[decision], [visit]] = await Promise.all([
+      tx.select({ id: caseDecisions.id }).from(caseDecisions).where(and(
+        eq(caseDecisions.caseId, row.id), orgScope(caseDecisions.organizationId, ctx.actor))).limit(1),
+      tx.select({ id: fieldVisits.id }).from(fieldVisits)
+        .innerJoin(investigations, eq(investigations.id, fieldVisits.investigationId))
+        .where(and(eq(investigations.caseId, row.id), orgScope(investigations.organizationId, ctx.actor),
+          orgScope(fieldVisits.organizationId, ctx.actor))).limit(1),
+    ]);
+    if (row.assigneeId || decision || visit) throw conflict("จัดการเคสนี้ในคิวตรวจสอบ");
     const allowed: Partial<Record<typeof row.status, (typeof payload.status)[]>> = {
       NEW: ["TRIAGED", "IN_INVESTIGATION", "RESOLVED_FALSE_POSITIVE", "RESOLVED_CONFIRMED"],
       TRIAGED: ["IN_INVESTIGATION", "RESOLVED_FALSE_POSITIVE", "RESOLVED_CONFIRMED"],
@@ -139,6 +151,20 @@ export function resolveAnomaly(db: Database, ctx: Mutation, id: unknown, input: 
       RESOLVED_FALSE_POSITIVE: ["CLOSED"], RESOLVED_CONFIRMED: ["CLOSED"],
     };
     if (!allowed[row.status]?.includes(payload.status)) throw conflict("เปลี่ยนสถานะจากขั้นตอนนี้ไม่ได้");
+    const needsConfirmation = row.type === "DEFORESTATION_RISK" && payload.status === "RESOLVED_CONFIRMED";
+    if (payload.confirm && !needsConfirmation) throw conflict("รายการนี้ไม่มีผลรอยืนยัน");
+    if (needsConfirmation && !payload.confirm) {
+      if (row.confirmationProposedBy) throw conflict("เคสนี้รอเจ้าหน้าที่อีกคนยืนยัน");
+      const [proposal] = await tx.update(anomalyCases).set({
+        confirmationProposedBy: ctx.actor.id, confirmationReason: payload.reason, updatedAt: new Date(),
+      }).where(where).returning();
+      await audit(tx, ctx, "PROPOSE_CASE_CONFIRMATION", "anomaly_cases", row.id, proposal, row);
+      return proposal;
+    }
+    if (needsConfirmation) {
+      if (!row.confirmationProposedBy) throw conflict("รายการนี้ไม่มีผลรอยืนยัน");
+      requireDifferentConfirmer(ctx.actor, row.confirmationProposedBy);
+    }
     if (payload.status === "IN_INVESTIGATION") {
       const [prior] = await tx.select({ id: investigations.id }).from(investigations)
         .where(and(orgScope(investigations.organizationId, ctx.actor), eq(investigations.caseId, row.id))).limit(1);
@@ -147,7 +173,9 @@ export function resolveAnomaly(db: Database, ctx: Mutation, id: unknown, input: 
         await audit(tx, ctx, "OPEN_INVESTIGATION", "investigations", created.id, created);
       }
     }
-    const [updated] = await tx.update(anomalyCases).set({ status: payload.status, updatedAt: new Date() }).where(where).returning();
+    const [updated] = await tx.update(anomalyCases).set({
+      status: payload.status, confirmedBy: needsConfirmation ? ctx.actor.id : undefined, updatedAt: new Date(),
+    }).where(where).returning();
     await audit(tx, ctx, "RESOLVE_ANOMALY", "anomaly_cases", row.id, { ...updated, reason: payload.reason }, row);
     await refreshDetection(tx, ctx, row.seasonId ?? undefined);
     return updated;

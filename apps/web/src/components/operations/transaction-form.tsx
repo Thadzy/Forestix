@@ -112,7 +112,7 @@ export function TransactionForm({ options, season: initialSeason, intakeOnly, on
         {purchase && <div className="ops-stack">
           <label className="ops-field">ค้นหาแปลง<input className="field" value={plotSearch} onChange={(e) => setPlotSearch(e.target.value)} placeholder="Plot ID" /></label>
           {select("แปลงต้นทาง", "sourcePlotId", plots.map((p) => ({
-            value: p.id, label: `${p.code} · ${statusFor("eligibility", p.eligibility)[0]} · คงเหลือ ${quantity(p.quotas[value("seasonId")]?.remaining)} kg`,
+            value: p.id, label: `${p.code} · ${statusFor("eligibility", p.eligibility)[0]} · เหลือก่อนถึงเพดาน ${quantity(p.quotas[value("seasonId")]?.cap)} kg`,
           })), "ยังไม่ระบุแปลง")}
           {selectedPlot && <div className="status-group"><StatusChip kind="model" value={selectedPlot.model} />
             <small>เหลือถึงเพดาน {quantity(selectedPlot.quotas[value("seasonId")]?.cap)} kg</small></div>}

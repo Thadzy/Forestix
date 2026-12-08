@@ -3,21 +3,22 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { loadEnvConfig } from "@next/env";
 import { hash } from "bcryptjs";
-import { and, count, eq, sql, type SQL } from "drizzle-orm";
+import { and, count, eq, like, sql, type SQL } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
 import { z } from "zod";
-import { anomalyTypes, demoAccounts, roleCodes } from "../apps/web/src/shared/domain";
+import { anomalyTypes, demoAccounts, demoEmail, roleCodes } from "../apps/web/src/shared/domain";
 import { refreshDetection } from "../apps/web/src/server/anomaly/service";
-import { audit, mutate, type Mutation } from "../apps/web/src/server/domain/context";
+import { audit, lockOrganization, type Mutation } from "../apps/web/src/server/domain/context";
 import { riskDefaults } from "../apps/web/src/server/domain/policy";
 import { writeAudit } from "../apps/web/src/server/audit/write";
-import { createDatabase, repoRoot, transact, type Database } from "../apps/web/src/server/db/client";
+import { createDatabase, repoRoot, transact, type Database, type Transaction } from "../apps/web/src/server/db/client";
 import * as s from "../apps/web/src/server/db/schema";
 import { sanitizeEvidence } from "../apps/web/src/server/evidence/sanitize";
 import { cutoff } from "../apps/web/src/server/forestix/contracts";
 import { fixtureDir } from "../apps/web/src/server/forestix/fixtures";
 import { resultValues } from "../apps/web/src/server/forestix/result";
 import { plotCodeAllocator } from "../apps/web/src/server/plots/codes";
+import { resetLocalDatabase } from "./reset";
 import { bounds, seedId, seedPlots } from "./seed-geometry";
 import { demoSeed, farmerCount, fixedRandom, intakesPerSeason, purchasesPerSeason, scenarioPlan, shuffle,
   trainingPlotCount, type ScenarioPlan } from "./seed-scenarios";
@@ -30,7 +31,8 @@ export function seedUuid(key: string) {
 const at = new Date("2025-10-31T17:00:00.000Z");
 const organizationId = seedUuid("organization");
 const admin = seedUuid("user:ADMIN");
-const reviewer = seedUuid("user:REVIEWER");
+const reviewer = seedUuid("user:officer1");
+const seedVersion = 4;
 const engineContext: Mutation = {
   actor: { id: admin, name: "ADMIN", organizationId, roles: ["ADMIN"], supplierId: null, sessionId: admin },
   provenance: "SYNTHETIC",
@@ -62,14 +64,20 @@ const vehicles = Array.from({ length: 15 }, (_, i) => ({
 }));
 const given = ["ใจดี", "ขวัญข้าว", "กล้าดิน", "ใบข้าว", "แก้วนา", "สายหมอก", "สายฝน", "ช่อข้าว", "พอใจ", "นที"];
 const family = ["บ้านดอย", "ปลายนา", "ต้นน้ำ", "ริมป่า", "ผืนนา", "ลำน้ำ", "สันเขา", "เนินดิน", "กล้าหญ้า", "สายลม", "ทุ่งกว้าง", "วิวดอย"];
-function seedFarmers(plan: ScenarioPlan) {
+function seedFarmers(plan: ScenarioPlan, seed: number) {
   const phoneGroup = new Map(plan.sharedPhones.flatMap((members, i) => members.map((farmer) => [farmer, i] as const)));
+  // Use a separate RNG stream and disjoint suffixes so only the planned groups share numbers.
+  const random = fixedRandom(seed + 2);
+  const numbers = Array.from({ length: plan.sharedPhones.length + farmerCount }, (_, i) => {
+    const prefix = "08" + Math.floor(random() * 10);
+    const middle = String(Math.floor(random() * 1000)).padStart(3, "0");
+    return `${prefix}-${middle}-${String(i).padStart(4, "0")}`;
+  });
   return Array.from({ length: farmerCount }, (_, i) => ({
     ...record("farmer:" + i), code: "F-SYN-" + seedId(i),
     name: `${given[i % given.length]} ${family[Math.floor(i / given.length)]}`,
     supplierId: collectors[i % collectors.length].id,
-    // Synthetic identifiers outside the real phone numbering plan.
-    phone: phoneGroup.has(i) ? `SYN-PHONE-${phoneGroup.get(i)}` : `SYN-PHONE-UNIQUE-${i}`,
+    phone: numbers[phoneGroup.get(i) ?? (plan.sharedPhones.length + i)],
   }));
 }
 
@@ -219,7 +227,11 @@ function flows(plots: PlotRow[], plan: ScenarioPlan, seed: number, modelRed: Set
     const missingTrace = injection.missingTrace.includes(slot);
     const overdraw = overdrawIndex >= 0;
     const available = stock.get(source.id) ?? 0;
-    const weight = overdraw ? Math.max(500, Math.ceil(available) + 500) : Math.max(1, Math.floor(available * 0.12));
+    // Missing-trace receipts have no source stock to derive their weight from.
+    const weight = missingTrace ? 500 + ((seed + i * 173) % 2000)
+      : overdraw ? Math.max(500, Math.ceil(available) + 500)
+        : Math.min(Math.floor(available), Math.max(500, Math.floor(available * 0.12)));
+    if (weight < 500) throw new Error("Seed could not allocate a realistic intake without overdrawing stock");
     const intake = txn("INTAKE", si, target.holderId, target.id, weight, {
       counterpartyId: missingTrace ? null : source.holderId, vehicleId: vehicles[i % vehicles.length].id,
     });
@@ -242,31 +254,42 @@ function flows(plots: PlotRow[], plan: ScenarioPlan, seed: number, modelRed: Set
 
 export async function seedDatabase(db: Database, input: string, seed = demoSeed) {
   const password = seedPasswordSchema.parse(input);
-  const [prior] = await db.select({ after: s.auditLogs.after }).from(s.auditLogs)
-    .where(and(eq(s.auditLogs.id, seedEvent), eq(s.auditLogs.organizationId, organizationId)));
-  if (prior) {
-    if ((prior.after as { seed?: number }).seed !== seed) throw new Error("Use a fresh PGLITE_DATA_DIR for a different seed");
-    await mutate(db, engineContext, ["ADMIN"], async (tx) => {
-      const [legacy] = await tx.select().from(s.systemSettings).where(and(
-        eq(s.systemSettings.id, seedUuid("risk-rules")), eq(s.systemSettings.organizationId, organizationId),
-        eq(s.systemSettings.key, "risk_rules"), eq(s.systemSettings.version, 1),
-      ));
-      if (legacy) {
-        const [version] = await tx.insert(s.systemSettings).values(riskRules).onConflictDoNothing().returning();
-        if (version) await audit(tx, engineContext, "UPDATE_RISK_RULES", "system_settings", version.id, version, legacy);
+  async function existingSeed(reader: Database | Transaction) {
+    const [org] = await reader.select({ id: s.organizations.id }).from(s.organizations)
+      .where(eq(s.organizations.id, organizationId));
+    if (!org) return null;
+    const [marker] = await reader.select({ version: s.systemSettings.version, value: s.systemSettings.value })
+      .from(s.systemSettings).where(and(eq(s.systemSettings.organizationId, org.id), eq(s.systemSettings.key, "demo_seed")))
+      .orderBy(sql`${s.systemSettings.version} desc`).limit(1);
+    if (!marker || ![3, seedVersion].includes(marker.version) || (marker.value as { seed?: number } | null)?.seed !== seed) {
+      throw new Error("Existing demo data uses a different seed version or RNG seed. Stop the dev server and run npm run db:seed -- --reset for local PGlite, or use a fresh database.");
+    }
+    return marker.version;
+  }
+  const plan = scenarioPlan(seed);
+  const farmers = seedFarmers(plan, seed);
+  const previous = await existingSeed(db);
+  if (previous !== null) {
+    if (previous < seedVersion) await transact(db, async (tx) => {
+      await lockOrganization(tx, engineContext.actor);
+      if (await existingSeed(tx) === seedVersion) return;
+      for (const { id, phone } of farmers) {
+        await tx.update(s.farmers).set({ phone, updatedAt: new Date() }).where(and(
+          eq(s.farmers.organizationId, organizationId), eq(s.farmers.id, id),
+          eq(s.farmers.provenance, "SYNTHETIC"), like(s.farmers.phone, "SYN-PHONE-%"),
+        ));
       }
-      await refreshDetection(tx, engineContext);
+      await tx.update(s.systemSettings).set({ version: seedVersion, updatedAt: new Date() }).where(and(
+        eq(s.systemSettings.organizationId, organizationId), eq(s.systemSettings.key, "demo_seed"), eq(s.systemSettings.version, 3),
+      ));
+      await audit(tx, engineContext, "UPDATE_SEED_CONTACTS", "organizations", organizationId, { version: seedVersion }, { version: previous });
     });
     return seedCounts(db);
   }
-
-  const plan = scenarioPlan(seed);
-  const farmers = seedFarmers(plan);
   const [data, passwordHash] = await Promise.all([seedPlots(seed, plan), hash(password, 12)]);
-  const people = demoAccounts.map(({ role, email }) => ({
-    ...record("user:" + role), role, email, name: role === "ADMIN" ? "ผู้ดูแลระบบ" : role,
+  const people = demoAccounts.map(({ role, account, name }) => ({
+    ...record("user:" + (role === "ADMIN" ? role : account)), role, email: demoEmail(account), name,
     passwordHash, createdBy: null,
-    supplierId: role === "COLLECTOR" ? collectors[0].id : role === "AGGREGATOR" ? network[0].id : role === "FACTORY" ? factory.id : null,
   }));
   const inputPlots = [...data.training, ...data.synthetic];
   const allocate = plotCodeAllocator([]);
@@ -331,11 +354,7 @@ export async function seedDatabase(db: Database, input: string, seed = demoSeed)
       provenance: "SYNTHETIC", createdAt: at, updatedAt: at,
     }).onConflictDoNothing().returning();
     if (!created) {
-      const [complete] = await tx.select({ after: s.auditLogs.after }).from(s.auditLogs)
-        .where(and(eq(s.auditLogs.id, seedEvent), eq(s.auditLogs.organizationId, organizationId)));
-      if (!complete || (complete.after as { seed?: number }).seed !== seed) {
-        throw new Error("Existing demo data uses a different seed version or RNG seed. Use a fresh PGLITE_DATA_DIR.");
-      }
+      if (await existingSeed(tx) !== seedVersion) throw new Error("Demo organization already exists with a different ID or seed version.");
       return;
     }
     await tx.insert(s.roles).values(roleCodes.map((code) => ({ code, provenance: "SYNTHETIC" as const }))).onConflictDoNothing();
@@ -348,9 +367,12 @@ export async function seedDatabase(db: Database, input: string, seed = demoSeed)
       return person;
     }));
     await tx.update(s.suppliers).set({ createdBy: admin }).where(eq(s.suppliers.organizationId, organizationId));
-    await tx.insert(s.userRoles).values(people.map(({ id, role }) => ({ ...record("assignment:" + role), userId: id, role })));
+    await tx.insert(s.userRoles).values(people.map(({ id, role }) => ({ ...record("assignment:" + id), userId: id, role })));
     await tx.insert(s.cropSeasons).values(seasons);
-    await tx.insert(s.systemSettings).values([policy, riskRules]);
+    await tx.insert(s.systemSettings).values([policy, riskRules, {
+      ...record("demo-seed-version"), key: "demo_seed", version: seedVersion, value: { seed },
+      reason: "Demo seed version and RNG seed", effectiveAt: policy.effectiveAt,
+    }]);
     await tx.insert(s.farmers).values(farmers);
     await tx.insert(s.vehicles).values(vehicles);
     await tx.insert(s.plots).values(plots);
@@ -388,7 +410,7 @@ export async function seedDatabase(db: Database, input: string, seed = demoSeed)
     await writeAudit(tx, {
       id: seedEvent, organizationId, actorId: admin, actorRoles: ["ADMIN"], action: "SEED_DEMO",
       entity: "organizations", entityId: organizationId, at, provenance: "SYNTHETIC",
-      after: { plots: plots.length, transactions: transactions.length, labels: labels.length, version: 2, seed },
+      after: { plots: plots.length, transactions: transactions.length, labels: labels.length, version: seedVersion, seed },
     });
     await refreshDetection(tx, engineContext);
   });
@@ -440,6 +462,7 @@ async function main() {
   loadEnvConfig(path.join(repoRoot, "apps", "web"), true);
   const password = seedPasswordSchema.safeParse(process.env.SEED_DEMO_PASSWORD);
   if (!password.success) throw new Error("Set SEED_DEMO_PASSWORD in apps/web/.env.local (10–72 UTF-8 bytes)");
+  if (process.argv.includes("--reset")) await resetLocalDatabase();
   const connection = createDatabase();
   try {
     console.log("Seed counts:", JSON.stringify(await seedDatabase(connection.db, password.data)));

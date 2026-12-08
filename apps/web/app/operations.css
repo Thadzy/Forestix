@@ -51,18 +51,26 @@
 .ops-entities { display: flex; flex-wrap: wrap; gap: 4px; }
 .ops-mobile-filter-toggle[data-slot] { display: none; }
 .ops-quota-kpis .kpi-strip { grid-template-columns: repeat(4,minmax(0,1fr)); margin-bottom: 0; }
+@media (min-width: 768px) {
+  .ops-table td[data-label="Txn ID"], .ops-table td[data-label="Ext. Ref"], .ops-table td[data-label="ล็อต"] {
+    min-width: 110px;
+    white-space: nowrap;
+  }
+}
 .ops-table td[data-label="Txn ID"] a { overflow-wrap: normal; }
 .ops-table td:has(> .ops-ellipsis), .ops-table td:has(> .status-group) { min-width: 100px; }
 .ops-table td[data-label="วันที่"], .ops-table td[data-label="ตรวจพบ"] { white-space: nowrap; }
 .ops-tag { display: inline-block; border: 1px solid var(--slate-200); border-radius: 999px; padding: 1px 6px; font-size: 12px; color: var(--slate-700); }
 .ops-ellipsis { max-width: 220px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ops-reason { display: block; max-width: 145px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ops-reason { display: block; overflow-wrap: anywhere; }
+.ops-tag.ops-experimental { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .ops-entities .ops-tag { white-space: nowrap; }
 .ops-hash { display: flex; gap: 6px; align-items: start; overflow-wrap: anywhere; }
 .ops-hash code { min-width: 0; }
 .ops-chart { height: 220px; width: 100%; }
 .ops-trace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(270px, 360px); gap: 12px; align-items: start; }
 .ops-trace-canvas { height: 480px; }
+.ops-trace-canvas .react-flow { color-scheme: light; }
 .ops-trace-mobile { display: none; }
 .ops-lanes { display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; margin-bottom: 6px; font-size: 12px; }
 .ops-trace-node { width: 200px; min-height: 56px; display: grid; gap: 2px; align-content: center; padding: 7px 9px; background: var(--surface); border: 1px solid var(--slate-300); border-radius: 6px; font-size: 13px; }
@@ -102,6 +110,7 @@
   .ops-table .numeric { text-align: left; }
   .ops-table td[data-label="Txn ID"] a { overflow-wrap: anywhere; }
   .ops-table .ops-ellipsis { white-space: normal; }
+  .ops-table td[data-label="ระดับ"] .status-chip { white-space: normal; max-width: 100%; }
   .ops-form-grid, .ops-split { grid-template-columns: minmax(0,1fr); }
   .ops-filter > .ops-field:not(.ops-search) { flex: 1 1 138px; }
   .ops-filter select.field { max-width: none; }

@@ -4,12 +4,13 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { PlotGeometry } from "@/shared/domain";
 import type { SessionUser } from "@/server/auth/access";
 import { findingKey } from "@/server/anomaly/detectors";
-import { listAnomalies, resolveAnomaly, runDetection } from "@/server/anomaly/service";
+import { listAnomalies, refreshDetection, resolveAnomaly, runDetection } from "@/server/anomaly/service";
 import { createDatabase } from "@/server/db/client";
-import { anomalyCases, auditLogs, plots, riskAssessments, stockLedger, systemSettings, transactions } from "@/server/db/schema";
+import { anomalyCases, auditLogs, farmers, plots, riskAssessments, stockLedger, systemSettings, transactions } from "@/server/db/schema";
 import { procurementDefaults } from "@/server/domain/policy";
+import { plotDistrictLabel } from "@/server/geo/pilot";
 import { enqueueJob, readJob, runJob } from "@/server/jobs/service";
-import { addLedgerEntry, listBalances } from "@/server/ledger/service";
+import { addLedgerEntry, approveLedgerAdjustment, listBalances, pendingLedgerAdjustments } from "@/server/ledger/service";
 import { createPlot, importPlots, listPlots, plotDetail, updatePlot } from "@/server/plots/service";
 import { listQuotas } from "@/server/quota/service";
 import { listRisk } from "@/server/risk/service";
@@ -23,14 +24,15 @@ import { demoSeed, independentSeed, scenarioPlan } from "../../../database/seed-
 
 const connection = createDatabase({ url: "", dataDir: "memory://" });
 const db = connection.db;
-function actor(role: SessionUser["roles"][number], supplierId: string | null = null): SessionUser {
-  return { id: seedUuid("user:" + role), name: role, organizationId: seedUuid("organization"),
-    supplierId, roles: [role], sessionId: seedUuid("domain-test:" + role) };
+function actor(role: SessionUser["roles"][number], account = role === "OFFICER" ? "officer1" : "monitor"): SessionUser {
+  return { id: seedUuid("user:" + (role === "ADMIN" ? role : account)), name: role, organizationId: seedUuid("organization"),
+    supplierId: null, roles: [role], sessionId: seedUuid("domain-test:" + role) };
 }
 const admin = { actor: actor("ADMIN") };
-const reviewer = { actor: actor("REVIEWER") };
+const reviewer = { actor: actor("OFFICER") };
 const collectorId = seedUuid("collector:0");
-const collector = { actor: actor("COLLECTOR", collectorId) };
+const officer = { actor: actor("OFFICER", "officer2") };
+const monitor = { actor: actor("MONITOR") };
 const factoryId = seedUuid("factory");
 const seasonId = seedUuid("season:2025-main");
 const farmerId = seedUuid("farmer:0");
@@ -58,6 +60,22 @@ beforeAll(async () => {
 afterAll(async () => { await connection.close(); });
 
 describe("B-02 domain services through PGlite", () => {
+  it("seeds deterministic mobile contacts and upgrades a legacy seed in place", async () => {
+    const all = await db.select().from(farmers);
+    expect(all).toHaveLength(120);
+    expect(all.every(({ phone }) => /^08\d-\d{3}-\d{4}$/.test(phone ?? ""))).toBe(true);
+    const byId = new Map(all.map(({ id, phone }) => [id, phone]));
+    for (const group of scenarioPlan(demoSeed).sharedPhones) {
+      expect(new Set(group.map((index) => byId.get(seedUuid("farmer:" + index)))).size).toBe(1);
+    }
+    expect(new Set(byId.values()).size).toBe(96);
+    await db.update(farmers).set({ phone: "SYN-PHONE-LEGACY" }).where(eq(farmers.id, farmerId));
+    await db.update(systemSettings).set({ version: 3 }).where(eq(systemSettings.key, "demo_seed"));
+    await seedDatabase(db, randomBytes(18).toString("base64url"));
+    expect(await db.select({ phone: farmers.phone }).from(farmers).where(eq(farmers.id, farmerId)))
+      .toEqual([{ phone: byId.get(farmerId) }]);
+  });
+
   it("seeds all detectors, keeps AMBER in the review queue and scores the synthetic labels", async () => {
     const summary = await listAnomalies(db, admin.actor, {});
     expect(Object.values(summary.counts)).toHaveLength(9);
@@ -139,16 +157,16 @@ describe("B-02 domain services through PGlite", () => {
     ]);
   }, 45_000);
 
-  it("limits seed plots and transactions to actor network and org, including direct lookup", async () => {
-    expect((await listPlots(db, collector.actor, {})).total).toBeLessThan(200);
-    await expect(plotDetail(db, collector.actor, seedUuid("plot:PLOT-SYN-0001"))).rejects.toMatchObject({ status: 404 });
-    const visible = (await listTransactions(db, collector.actor, { limit: 500 })).items;
+  it("scopes plots and transactions to the actor organization and blocks MONITOR writes", async () => {
+    expect((await listPlots(db, monitor.actor, {})).total).toBe(200);
+    await expect(plotDetail(db, monitor.actor, seedUuid("plot:PLOT-SYN-0001"))).resolves.toHaveProperty("plot");
+    const visible = (await listTransactions(db, monitor.actor, { limit: 500 })).items;
     expect(visible.length).toBeGreaterThan(0);
-    expect(visible.every((row) => row.supplierId === collectorId)).toBe(true);
+    expect(visible.some((row) => row.supplierId !== collectorId)).toBe(true);
     const other = { ...admin.actor, organizationId: seedUuid("another organization") };
     await expect(plotDetail(db, other, visible.find((row) => row.sourcePlotId)!.sourcePlotId)).rejects.toMatchObject({ status: 404 });
-    await expect(createPlot(db, { actor: actor("VIEWER") }, newPlot("FORBIDDEN", 97.1))).rejects.toMatchObject({ status: 403 });
-    await expect(createTransaction(db, collector, { ...purchase("FORBIDDEN"), supplierId: seedUuid("collector:1") })).rejects.toMatchObject({ status: 403 });
+    await expect(createPlot(db, { actor: actor("MONITOR") }, newPlot("FORBIDDEN", 97.1))).rejects.toMatchObject({ status: 403 });
+    await expect(createTransaction(db, monitor, purchase("FORBIDDEN"))).rejects.toMatchObject({ status: 403 });
   });
 
   it("publishes neutral plot codes and scopes Forestix reference lookup and readback by role", async () => {
@@ -158,14 +176,54 @@ describe("B-02 domain services through PGlite", () => {
     expect(adminMatch.items).toHaveLength(1);
     expect(adminMatch.items[0].code).toMatch(/^NAN-MC-[0-9]{4}$/);
     expect(JSON.stringify(adminMatch)).not.toContain(ref);
-    expect((await listPlots(db, actor("VIEWER"), { q: ref })).total).toBe(0);
-    expect((await plotDetail(db, actor("COMPLIANCE_OFFICER"), plotId)).modelReference).toBe(ref);
-    expect(JSON.stringify(await plotDetail(db, actor("VIEWER"), plotId))).not.toContain(ref);
+    expect((await listPlots(db, actor("MONITOR"), { q: ref })).total).toBe(0);
+    expect((await plotDetail(db, actor("OFFICER"), plotId)).modelReference).toBe(ref);
+    expect(JSON.stringify(await plotDetail(db, actor("MONITOR"), plotId))).not.toContain(ref);
+  });
+
+  it("warns about plots outside Nan from coordinates, even when the district label is in Nan", async () => {
+    const geometry = rectangle(100.5, 13.65);
+    const outside = await createPlot(db, officer, { farmerId, district: "Pua", geometry, reason: "Test pilot boundary" });
+    expect(outside).toMatchObject({ outsideNan: true, plot: { code: expect.stringMatching(/^PLT-/) } });
+    expect(plotDistrictLabel(outside.plot)).toBe("นอกพื้นที่นำร่อง");
+    expect(await listPlots(db, officer.actor, { id: outside.plot.id, district: "นอกพื้นที่นำร่อง" })).toMatchObject({ total: 1 });
+    const moved = await updatePlot(db, officer, outside.plot.id, {
+      expectedVersion: 1, geometry: rectangle(100.91, 19.17), reason: "Correct boundary to Nan",
+    });
+    expect(moved).toMatchObject({ outsideNan: false, plot: { code: expect.stringMatching(/^NAN-PUA-/) } });
+    expect(plotDistrictLabel({ ...moved.plot, district: "MUEANG_NAN" })).toBe("เมืองน่าน");
+    expect(plotDistrictLabel(moved.plot)).toBe("ปัว");
+    const preview = await importPlots(db, officer, { mode: "preview", filename: "boundary.geojson", collection: {
+      type: "FeatureCollection", features: [{ type: "Feature", geometry, properties: { district: "Pua", farmerId } }],
+    } });
+    expect(preview).toMatchObject({ valid: 1, outsideNan: 1, preview: [{ code: expect.stringMatching(/^PLT-/), warning: expect.any(String) }] });
+  });
+
+  it("requires a second operator for encroachment confirmation and manual ledger adjustments", async () => {
+    const item = (await listAnomalies(db, officer.actor, { type: "DEFORESTATION_RISK", status: "NEW" })).items[0];
+    const decision = { status: "RESOLVED_CONFIRMED", reason: "Field visit confirmed evidence" };
+    const pending = await resolveAnomaly(db, officer, item.id, decision);
+    expect(pending).toMatchObject({ status: "NEW", confirmationProposedBy: officer.actor.id });
+    await expect(resolveAnomaly(db, officer, item.id, { ...decision, confirm: true })).rejects.toMatchObject({ status: 403 });
+    await expect(resolveAnomaly(db, monitor, item.id, { ...decision, confirm: true })).rejects.toMatchObject({ status: 403 });
+    expect(await resolveAnomaly(db, reviewer, item.id, { ...decision, confirm: true }))
+      .toMatchObject({ status: "RESOLVED_CONFIRMED", confirmedBy: reviewer.actor.id });
+
+    const lot = await createLot(db, officer, { code: "TEST-PENDING-LEDGER", holderId: collectorId, seasonId });
+    const request = await addLedgerEntry(db, officer, { movement: "ADJUSTMENT", lotId: lot.id, quantityKg: 500,
+      reason: "Reconcile measured weight", occurredAt }, refreshDetection);
+    const approval = { adjustmentId: request.id, reason: "Verified the scale receipt" };
+    expect((await pendingLedgerAdjustments(db, monitor.actor, { lotId: lot.id })).total).toBe(1);
+    await expect(approveLedgerAdjustment(db, officer, approval, refreshDetection)).rejects.toMatchObject({ status: 403 });
+    await expect(approveLedgerAdjustment(db, monitor, approval, refreshDetection)).rejects.toMatchObject({ status: 403 });
+    await expect(approveLedgerAdjustment(db, reviewer, approval, refreshDetection))
+      .resolves.toMatchObject({ approverId: reviewer.actor.id, quantityKg: "500.000" });
+    expect((await pendingLedgerAdjustments(db, monitor.actor, { lotId: lot.id })).total).toBe(0);
   });
 
   it("versions plots, previews and commits valid GeoJSON rows, flags overlap and audits case resolution", async () => {
-    const a = await createPlot(db, collector, newPlot("TEST-PLOT-A", 97.2));
-    const b = await createPlot(db, collector, newPlot("TEST-PLOT-B", 97.2001));
+    const a = await createPlot(db, officer, newPlot("TEST-PLOT-A", 97.2));
+    const b = await createPlot(db, officer, newPlot("TEST-PLOT-B", 97.2001));
     expect(b.overlaps.find((hit) => hit.plotId === a.plot.id)?.geometry).toBeTruthy();
     const cases = (await listAnomalies(db, admin.actor, { plotId: a.plot.id, type: "POLYGON_OVERLAP" })).items;
     expect(cases).toHaveLength(1);
@@ -173,22 +231,22 @@ describe("B-02 domain services through PGlite", () => {
       .toMatchObject({ status: "IN_INVESTIGATION" });
     expect((await listAnomalies(db, admin.actor, { id: cases[0].id })).items[0].investigationId).toBeTruthy();
     await resolveAnomaly(db, reviewer, cases[0].id, { status: "RESOLVED_FALSE_POSITIVE", reason: "Verified field boundary" });
-    const changes = await updatePlot(db, collector, a.plot.id, { expectedVersion: 1, geometry: rectangle(97.21, 17), reason: "Survey update" });
+    const changes = await updatePlot(db, officer, a.plot.id, { expectedVersion: 1, geometry: rectangle(97.21, 17), reason: "Survey update" });
     expect(changes.version).toBe(2);
-    await expect(updatePlot(db, collector, a.plot.id, { expectedVersion: 1, reason: "Stale edit", district: "Nan" })).rejects.toMatchObject({ status: 409 });
+    await expect(updatePlot(db, officer, a.plot.id, { expectedVersion: 1, reason: "Stale edit", district: "Nan" })).rejects.toMatchObject({ status: 409 });
     expect((await plotDetail(db, admin.actor, a.plot.id)).history.map(({ version }) => version)).toEqual([2, 1]);
     const source = newPlot("TEST-UPLOAD", 97.22);
     const collection = { type: "FeatureCollection", features: [
       { type: "Feature", properties: { code: source.code, district: source.district, farmerId }, geometry: source.geometry },
       { type: "Feature", properties: { code: "BAD", district: "Nan", farmerId }, geometry: rectangle(1, 17) },
     ] };
-    const preview = await importPlots(db, collector, { mode: "preview", filename: "plots.geojson", collection });
-    expect(preview).toMatchObject({ valid: 1, invalid: 1, preview: [{ code: expect.stringMatching(/^NAN-UNK-[0-9]{4}$/) }, { row: 2 }] });
+    const preview = await importPlots(db, officer, { mode: "preview", filename: "plots.geojson", collection });
+    expect(preview).toMatchObject({ valid: 1, invalid: 1, preview: [{ code: expect.stringMatching(/^PLT-[0-9]{4}$/) }, { row: 2 }] });
     const proposedCode = "preview" in preview ? preview.preview?.[0].code : undefined;
-    expect((await listPlots(db, collector.actor, { q: proposedCode })).total).toBe(0);
-    const imported = await importPlots(db, collector, { mode: "commit", filename: "plots.geojson", collection });
+    expect((await listPlots(db, officer.actor, { q: proposedCode })).total).toBe(0);
+    const imported = await importPlots(db, officer, { mode: "commit", filename: "plots.geojson", collection });
     expect(imported).toMatchObject({ inserted: 1, invalid: 1 });
-    expect((await listPlots(db, collector.actor, { q: proposedCode })).total).toBe(1);
+    expect((await listPlots(db, officer.actor, { q: proposedCode })).total).toBe(1);
     expect(await db.select().from(auditLogs).where(eq(auditLogs.entityId, cases[0].id))).toEqual(expect.arrayContaining([
       expect.objectContaining({ action: "RESOLVE_ANOMALY", actorId: reviewer.actor.id }),
     ]));
@@ -306,15 +364,15 @@ describe("B-02 domain services through PGlite", () => {
     const { transaction } = await createTransaction(db, admin, { ...payload, acknowledgeWarnings: true });
     expect((await quota(plot.id)).utilizationPct).toBeGreaterThan(100);
     expect((await listAnomalies(db, admin.actor, { plotId: plot.id, type: "YIELD_MISMATCH" })).total).toBe(1);
-    await correctTransaction(db, collector, transaction.id, { kind: "RETURN", weightKg: 30, reason: "Returned weight from sale" });
-    const pending = await correctTransaction(db, collector, transaction.id, { kind: "ADJUSTMENT", weightKg: 5, reason: "Corrected measured weight" });
+    await correctTransaction(db, officer, transaction.id, { kind: "RETURN", weightKg: 30, reason: "Returned weight from sale" });
+    const pending = await correctTransaction(db, officer, transaction.id, { kind: "ADJUSTMENT", weightKg: 5, reason: "Corrected measured weight" });
     expect(pending.status).toBe("PENDING_APPROVAL");
     expect((await quota(plot.id)).consumedKg).toBeCloseTo(cap - 10, 3);
-    await expect(approveAdjustment(db, collector, pending.id, { reason: "Insufficient role" })).rejects.toMatchObject({ status: 403 });
+    await expect(approveAdjustment(db, officer, pending.id, { reason: "Insufficient role" })).rejects.toMatchObject({ status: 403 });
     await approveAdjustment(db, admin, pending.id, { reason: "Verified scale reading" });
     expect((await quota(plot.id)).consumedKg).toBeCloseTo(cap - 5, 3);
-    await correctTransaction(db, collector, transaction.id, { kind: "CANCELLATION", reason: "Cancel remaining balance" });
-    await expect(correctTransaction(db, collector, transaction.id, { kind: "CANCELLATION", reason: "Repeated removal" })).rejects.toMatchObject({ status: 409 });
+    await correctTransaction(db, officer, transaction.id, { kind: "CANCELLATION", reason: "Cancel remaining balance" });
+    await expect(correctTransaction(db, officer, transaction.id, { kind: "CANCELLATION", reason: "Repeated removal" })).rejects.toMatchObject({ status: 409 });
     expect(await quota(plot.id)).toMatchObject({ consumedKg: 0, salesKg: cap + 25, returnsKg: cap + 25 });
     const detail = (await listTransactions(db, admin.actor, { id: transaction.id })).items[0];
     expect(detail).toMatchObject({ weightKg: (cap + 20).toFixed(3), status: "ACTIVE", effectiveStatus: "CANCELLED" });
@@ -325,6 +383,8 @@ describe("B-02 domain services through PGlite", () => {
 
   it("previews/commits CSV, quarantines hash duplicates, and makes external refs replay-safe", async () => {
     const plot = await eligiblePlot("TEST-CSV", 97.5);
+    const { transaction: direct } = await createTransaction(db, admin, purchase("BEFORE-CSV", { acknowledgeWarnings: true }));
+    expect(direct.code).toMatch(/^TXN-\d{4,}$/);
     const headers = "type,seasonId,supplierId,occurredAt,weightKg,externalRef,documentNumber,sourcePlotId";
     const row = (ref: string) => ["PURCHASE", seasonId, collectorId, occurredAt, 100, ref, "CSV SAME DOC", plot.id].join(",");
     const csv = [headers, row("CSV-1"), row("CSV-2"), "PURCHASE,invalid"].join("\n");
@@ -332,7 +392,12 @@ describe("B-02 domain services through PGlite", () => {
     expect(await importTransactions(db, admin, { ...input, mode: "preview" })).toMatchObject({ valid: 2, invalid: 1 });
     const committed = await importTransactions(db, admin, { ...input, mode: "commit" });
     expect(committed).toMatchObject({ inserted: 2, invalid: 1 });
-    expect(await importTransactions(db, admin, { ...input, mode: "commit" })).toMatchObject({ inserted: 0, skipped: 2, invalid: 1 });
+    const sequence = Number(direct.code.slice(4));
+    expect(committed.preview.slice(0, 2).map(({ code }) => code))
+      .toEqual([sequence + 1, sequence + 2].map((value) => "TXN-" + String(value).padStart(4, "0")));
+    const replay = await importTransactions(db, admin, { ...input, mode: "commit" });
+    expect(replay).toMatchObject({ inserted: 0, skipped: 2, invalid: 1 });
+    expect(replay.preview.slice(0, 2).map(({ code }) => code)).toEqual(committed.preview.slice(0, 2).map(({ code }) => code));
     const duplicate = (await listTransactions(db, admin.actor, { status: "SUSPECTED_DUPLICATE", plotId: plot.id })).items[0];
     expect(duplicate.externalRef).toBe("CSV-2");
     expect((await listAnomalies(db, reviewer.actor, { plotId: plot.id, type: "DUPLICATE_TRANSACTION" })).total).toBe(1);
@@ -349,13 +414,13 @@ describe("B-02 domain services through PGlite", () => {
     const vehicleId = seedUuid("vehicle:0");
     const source = await createLot(db, admin, { code: "TRACE-SOURCE", holderId: collectorId, seasonId });
     const middle = await createLot(db, admin, { code: "TRACE-MIDDLE", holderId: aggregatorId, seasonId });
-    await createTransaction(db, collector, purchase("TRACE-1", { weightKg: 100, lotId: source.id, sourcePlotId: a.id }));
-    await createTransaction(db, collector, purchase("TRACE-2", { weightKg: 300, lotId: source.id, sourcePlotId: b.id }));
-    await addLedgerEntry(db, collector, { lotId: source.id, movement: "LOSS", quantityKg: 40,
+    await createTransaction(db, officer, purchase("TRACE-1", { weightKg: 100, lotId: source.id, sourcePlotId: a.id }));
+    await createTransaction(db, officer, purchase("TRACE-2", { weightKg: 300, lotId: source.id, sourcePlotId: b.id }));
+    await addLedgerEntry(db, officer, { lotId: source.id, movement: "LOSS", quantityKg: 40,
       occurredAt: "2025-06-08T12:00:00+07:00", reason: "Measured moisture shrink" }, async () => {});
-    await createTransaction(db, collector, { type: "TRANSFER", seasonId, supplierId: collectorId, lotId: source.id,
+    await createTransaction(db, officer, { type: "TRANSFER", seasonId, supplierId: collectorId, lotId: source.id,
       counterpartyId: aggregatorId, targetLotId: middle.id, occurredAt: "2025-06-09T12:00:00+07:00", weightKg: 200, documentNumber: "TRACE-MERGE" });
-    const factory = { actor: actor("FACTORY", factoryId) };
+    const factory = { actor: actor("OFFICER") };
     const receipt = { type: "INTAKE", seasonId, supplierId: factoryId, counterpartyId: aggregatorId, vehicleId,
       occurredAt: "2025-06-10T12:00:00+07:00", weightKg: 80, sourceLotId: middle.id };
     const first = await createTransaction(db, factory, { ...receipt, documentNumber: "TRACE-INTAKE-1" });
@@ -368,8 +433,8 @@ describe("B-02 domain services through PGlite", () => {
     }
     const forward = await traceGraph(db, admin.actor, { kind: "PLOT", id: a.id, seasonId });
     expect(forward.nodes.some((node) => node.entityId === next.transaction.lotId)).toBe(true);
-    const restricted = await traceGraph(db, collector.actor, { kind: "PLOT", id: a.id, seasonId });
-    expect(restricted.nodes.some((node) => node.entityId === next.transaction.lotId)).toBe(false);
+    const monitorTrace = await traceGraph(db, monitor.actor, { kind: "PLOT", id: a.id, seasonId });
+    expect(monitorTrace.nodes).toEqual(forward.nodes);
     const broken = await createTransaction(db, factory, { ...receipt, sourceLotId: undefined,
       documentNumber: "TRACE-NO-SOURCE", acknowledgeWarnings: true });
     const graph = await traceGraph(db, admin.actor, { kind: "TRANSACTION", id: broken.transaction.id });

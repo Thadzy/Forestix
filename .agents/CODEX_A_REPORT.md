@@ -1,3 +1,109 @@
+# A-03 · MVP fixes
+
+Codex A เริ่มงานที่ `affeb32` และ Codex B รับช่วงตรวจและปิดงานบนสาขา `a-03-mvp-fixes` ใน worktree `WoodSense-a03` วันที่ 8 ธันวาคม 2026
+
+## Status · PARTIAL
+
+กำลังตรวจ Chromium บนพอร์ต 3100
+
+## Branch / commits
+
+- `affeb32` งานตั้งต้นของ Codex A
+- `fba1ad7` คุมสถานะปุ่มระหว่าง hydration และแก้ความกว้างหน้าแผนที่บนมือถือ
+- `0e49ff1` แก้ข้อความเมื่อผู้เสนอพยายามยืนยันเองและปรับ API contract ให้ตรงกับสิทธิ์
+- `33c7712` อัปเดต permission matrix, architecture, product requirements และสถานะ QA ในเอกสาร
+
+## ตรวจ `affeb32` เทียบกับโจทย์
+
+| ข้อ | สิ่งที่พบใน `affeb32` | งานที่ต้องตรวจเพิ่ม |
+|---|---|---|
+| 1 · D-020 | Migration `0005` แปลงบทบาทเดิมและเก็บ assignment ที่ถูกรวมใน audit log โค้ดใช้ `ADMIN`, `OFFICER`, `MONITOR` มี 4 บัญชีสาธิต ป้ายไทย และ guard แยกอ่านกับเขียน มีการยืนยันต่างบัญชีสำหรับผลตรวจการรุกพื้นที่ การปรับธุรกรรม และการปรับบัญชีสต็อก | Permission matrix ใน Design Spec ยังเป็น 7 บทบาท ข้อความปฏิเสธผู้ยืนยันเป็น `????` และยังต้องตรวจหน้าเว็บกับ session จริง |
+| 2 · QA-12–19 | Topbar ใช้ชื่อบทบาทเต็ม ช่อง ID/Ext. Ref/ล็อตกำหนด `nowrap` น้ำหนัก intake ที่ขาด trace แยกจากสต็อกต้นทาง กราฟ Trace เริ่มที่ 0.9 พร้อมย่อต้นทาง ตาราง Anomaly ย้ายวันที่ไว้ใต้ Case ID และมี tooltip โควตา pending แสดง `—` พร้อมป้ายและเพดานทฤษฎี Seed มี version guard และ reset แบบสำรองฐานเดิม การวาดและนำเข้า GeoJSON ตรวจขอบเขตจังหวัดน่านจากพิกัด | ภาพแผนที่ 390 PX ล้นจอ ตรวจ QA ทุกข้อซ้ำใน Chromium พร้อมตรวจ seed และ validation |
+| 3 · D-023 | รายละเอียดแปลงและแผงแผนที่มีชื่อเกษตรกรและเบอร์จำลอง รายละเอียดแปลงและโควตาแสดงยอดสุทธิเทียบเพดานทฤษฎี ป้ายระดับความเสี่ยงใช้คำและสีเดียวกัน | ตรวจหน้าจริงทั้งสองขนาด และตรวจสถานะ pending ที่มียอดขาย |
+| 4 · Model/Risk | `PlotRisk` แสดง reason code และคะแนนเรียงจากมากไปน้อยทั้งสองหน้า `SALES_ON_PENDING_PLOT` ใช้ 10 คะแนนโดยไม่มี anomaly ตาม D-014 และ `LINKED_LOT_ISSUE` ใช้ 5 คะแนนฝั่งแปลงตาม D-019 | อ่านค่า seed ของ `NAN-TWP-0054` และเทียบคะแนนรวมกับ UI |
+| 5 · Browser QA | หลักฐานเดิมครอบคลุมบางส่วนของ Admin | ทวนการสร้างธุรกรรม นำเข้า CSV และรัน detection ด้วยการรอให้ UI พร้อม ทดสอบ Admin, Officer, Monitor และเก็บ evidence |
+
+## เกณฑ์รับงานจาก baseline
+
+| คำสั่งหรือเงื่อนไข | ผล |
+|---|---|
+| `npm run typecheck`, `npm run lint`, `npm test` | ผ่าน · 7 ไฟล์ / 116 tests |
+| `npm run build` | รอผล release candidate |
+| `npm run validate` | Demo `20261206` และ independent `20261219` ได้ seed ละ 112 TP / 0 FP / 0 FN |
+| `npm run db:reset` แล้ว `npm run db:seed` | ผ่านบน `.data/a03-acceptance` · 1 องค์กร 4 ผู้ใช้ 200 แปลง 1,000 ธุรกรรม |
+| Git | เริ่มที่ `affeb32` |
+
+## ผล release candidate
+
+- **Implemented & Verified** `npm run typecheck`, `npm run lint`, `npm test` 116/116 และ `npm run build` ผ่าน
+- **Implemented & Verified** `npm run db:reset` แล้ว `npm run db:seed` บน PGlite แยก `.data/pglite-a03-verification` ได้ 4 ผู้ใช้ 200 แปลง 1,000 ธุรกรรม และ 60 factory intakes
+- **Implemented & Verified** `npm run validate` ทั้ง seed `20261206` และ `20261219` ได้ 112 TP / 0 FP / 0 FN ต่อ seed
+- **Partial** กำลังเก็บผล Chromium สำหรับทุกบทบาท ขนาด 1440×900 และ 390×844
+- **Planned** workflow เปลี่ยนสิทธิ์รับซื้อแบบเต็ม, Reports & Audit, Settings และ Sentinel-2 รายเดือนอยู่ในรอบถัดไปตาม D-022
+
+## Commands run + real output tails
+
+```text
+npm run typecheck
+> @woodsense/web@0.1.0 typecheck
+> tsc --noEmit
+
+npm run lint
+> eslint --config apps/web/eslint.config.mjs apps/web database --max-warnings 0
+
+npm test
+ Test Files  7 passed (7)
+      Tests  116 passed (116)
+
+npm run build
+ ✓ Compiled successfully in 45s
+ ✓ Generating static pages (35/35)
+○  (Static)   prerendered as static content
+ƒ  (Dynamic)  server-rendered on demand
+
+npm run db:reset
+Local PGlite migrations applied.
+
+npm run db:seed
+Seed counts: {"organizations":1,"users":4,"seasons":3,"plots":200,"forestixPlots":93,"syntheticPlots":107,"farmers":120,"collectors":12,"aggregatorsAndSilos":4,"factories":1,"vehicles":15,"transactions":1000,"lots":108,"lotTransfers":148,"factoryIntakes":60,"stockOpenings":108,"modelResults":200,"evidenceFiles":93,"verifiedDecisions":76,"mlReferenceLabels":93,"syntheticAnomalyLabels":112,"anomalyCases":174,"riskAssessments":600,"greenPlots":113,"eligibleGreenPlots":68,"purchases":840,"eligiblePurchases":672}
+
+npm run validate
+Dataset: Demo seed Seed: 20261206
+OVERALL (micro)                    112     0     0    1.0000    1.0000  PASS
+Dataset: Independent seed Seed: 20261219
+OVERALL (micro)                    112     0     0    1.0000    1.0000  PASS
+Targets: precision >= 0.70, recall >= 0.80
+```
+
+### ตัวอย่างคะแนนและโควตาจาก seed `20261206`
+
+เทียบข้อมูลในฤดูกาล `2025-main` โดยตรงจาก PGlite ที่ reset และ seed ใหม่
+
+| แปลง | Forestix | Risk | คะแนนรายปัจจัย |
+|---|---|---|---|
+| `NAN-TWP-0054` | GREEN | ต่ำ · 5 | `LINKED_LOT_ISSUE` +5 |
+| `NAN-MC-0011` | GREEN | สูง · 75 | `OVERLAP_GT_20` +40, `DUPLICATE_TXN` +30, `LINKED_LOT_ISSUE` +5 |
+| `NAN-PUA-0023` | GREEN | สูง · 90 | `QUOTA_OVER_100` +50, `OVERLAP_GT_20` +40 |
+
+GREEN แสดงผลจาก Forestix คะแนน Risk รวมสัญญาณด้านขอบแปลง ยอดขาย และธุรกรรมด้วย `NAN-TWP-0054` จึงได้เพียง 5 คะแนนจากล็อตที่เชื่อมโยง ตาม D-019 คะแนน `MASS_BALANCE_VIOLATION` +35 ใช้กับล็อตและผู้ถือสต็อก ส่วน D-014 ให้ยอดขายของแปลง pending เพิ่ม `SALES_ON_PENDING_PLOT` +10 โดยใช้เพดานทฤษฎีตรวจยอดเกิน กฎที่ `affeb32` ตรงกับทั้งสองข้อนี้ จึงใช้คะแนนเดิม
+
+`NAN-MC-0003` มียอดขาย 232 กก. เพดานทฤษฎี 12,776.4 กก. แสดงอัตรา 1.8% และคงเหลือ `—` ระหว่างรอยืนยันสิทธิ์ ตรวจ factory intake ทั้ง 60 รายการพบขั้นต่ำ 579 กก. การแก้ QA-14 คำนวณน้ำหนักของรายการ `missingTrace` แยกจากยอดต้นทางที่อาจติดลบ และจำกัดรายการปกติให้อยู่ในสต็อกที่มี
+
+### ผลทวนรายการที่เคยค้างใน Chromium
+
+ใช้ Playwright กับ Chrome ที่ติดตั้งในเครื่อง เนื่องจาก session นี้ไม่มี Browser plugin ทดสอบบนพอร์ต 3100 ด้วย PGlite แยกใน worktree ที่กำหนด
+
+| อาการ | ผลตรวจและสถานะ |
+|---|---|
+| กดสร้างธุรกรรมแล้วไม่เจอ `supplierId` | ปุ่มใน HTML เดิมกดได้ระหว่างรอ React พร้อมใช้งาน แก้ให้เปิดปุ่มหลัง hydration ใน `fba1ad7` รอบ Admin ส่ง `POST /api/transactions` ได้ 201 และเปิดรายการที่สร้างได้ การอ่าน `response.json()` หลังเบราว์เซอร์เปลี่ยนหน้าเป็น race ในสคริปต์ทดสอบ จึงตรวจสถานะ HTTP แล้วอ่านรายการจากหน้าปลายทาง |
+| กดนำเข้า CSV แล้วไม่เจอช่องไฟล์ | แก้ช่วงรอ hydration แบบเดียวกัน ทวนผ่านด้วยบัญชี Admin ตั้งแต่เลือกไฟล์ถึงข้อความ “นำเข้าแล้ว 1 รายการ” ทั้ง preview และ commit ได้ 200 |
+| กดรัน detection แล้วรอ 45 วินาที | แก้การเปิดปุ่มก่อน hydration และทวนผ่านด้วย Admin รอบ dev ที่คอมไพล์แล้ว การเรียก service โดยตรงบนฐานแยกที่ใช้ seed เดียวกันใช้ 1.28 วินาที พบ 132 สัญญาณและไม่มีเคสใหม่ เวลา cold start ของ dev server เคยทำให้ Playwright หมดเวลารอก่อนเริ่ม flow |
+| แผนที่มือถือกว้าง 430 PX บนจอ 390 PX | จำกัดคอลัมน์ grid ให้อยู่ใน viewport และใช้รูปแบบ topbar มือถือร่วมกันใน `fba1ad7` รอบ Admin วัดความกว้างหน้ากับ topbar ได้ 390 PX และเห็นปุ่มแผนที่ครบใน `verified-admin-390-map.png` |
+| ข้อความปฏิเสธการยืนยันเป็น `????` | แสดงข้อความภาษาไทยว่าให้เจ้าหน้าที่หรือผู้ดูแลระบบอีกคนยืนยันใน `0e49ff1` |
+| เอกสารบางส่วนยังระบุ 7 บทบาท | ปรับ API contract, Design Spec และ Architecture ให้ตรงกับ D-020 |
+
+---
+
 # WoodSense · A-01 Deployment strategy
 
 สำรวจวันที่ 6 ธันวาคม 2026 (Asia/Bangkok) จาก checkout สาขา b-01-foundation, HEAD 6392f8d ณ ตอนตรวจ เครื่องนี้ใช้ Windows และ PowerShell

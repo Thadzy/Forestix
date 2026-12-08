@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, Search } from "lucide-react";
+import { Search } from "lucide-react";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "./ui/dialog";
 
@@ -81,7 +81,7 @@ export function CommandPalette({ pages, season }: {
               <h3>หน้า</h3>
               {filteredPages.map(({ slug, label }) => (
                 <Link key={slug} href={`/${slug}?season=${encodeURIComponent(season)}`} onClick={() => changeOpen(false)}>
-                  {label}<ArrowRight aria-hidden="true" />
+                  {label}
                 </Link>
               ))}
             </section>
@@ -89,14 +89,14 @@ export function CommandPalette({ pages, season }: {
           {results?.plots.length ? (
             <section><h3>แปลง</h3>{results.plots.map((result) => (
               <Link key={result.id} href={"/plots/" + result.id + "?" + new URLSearchParams({ season })} onClick={() => changeOpen(false)}>
-                <code>{result.code}</code><span>{result.name}</span><ArrowRight aria-hidden="true" />
+                <code>{result.code}</code><span>{result.name}</span>
               </Link>
             ))}</section>
           ) : null}
           {results?.farmers.length ? (
             <section><h3>เกษตรกร</h3>{results.farmers.map((result) => (
               <Link key={result.id} href={"/data?" + new URLSearchParams({ season, farmer: result.id })} onClick={() => changeOpen(false)}>
-                <code>{result.code}</code><span>{result.name}</span><ArrowRight aria-hidden="true" />
+                <code>{result.code}</code><span>{result.name}</span>
               </Link>
             ))}</section>
           ) : null}

@@ -36,6 +36,27 @@
       "when": 1796567261542,
       "tag": "0004_cooing_stepford_cuckoos",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796655719436,
+      "tag": "0005_marvelous_baron_strucker",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796669753729,
+      "tag": "0006_overconfident_enchantress",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796745692369,
+      "tag": "0007_hesitant_excalibur",
+      "breakpoints": true
     }
   ]
 }

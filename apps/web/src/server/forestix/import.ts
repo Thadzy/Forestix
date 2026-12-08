@@ -3,7 +3,7 @@ import { and, desc, eq, isNull, ne } from "drizzle-orm";
 import { unzipSync } from "fflate";
 import { z } from "zod";
 import { forestixColumns, uploadLimit, type ImportRow } from "@/shared/operations";
-import { orgScope, settingsRoles } from "../auth/access";
+import { orgScope, operatorRoles } from "../auth/access";
 import { refreshDetection } from "../anomaly/service";
 import type { Database } from "../db/client";
 import { evidenceFiles, importJobs, mlAnalysisResults, plotVersions, plots } from "../db/schema";
@@ -98,7 +98,7 @@ export async function importForestix(db: Database, ctx: Mutation, data: FormData
     const { preview, result } = await plan(db);
     return { ...result, preview: preview.slice(0, 50).map(({ row, code, label, error, warnings }) => ({ row, code, label, error, warnings })) };
   }
-  return mutate(db, ctx, settingsRoles, async (tx) => {
+  return mutate(db, ctx, operatorRoles, async (tx) => {
     const { preview, result } = await plan(tx);
     let inserted = 0;
     for (const entry of preview) {

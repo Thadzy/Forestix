@@ -54,7 +54,7 @@ function EntityForm({ tab, options, farmers, season, onClose, onSaved }: FormOpt
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const fields = entityFields(tab, { options, farmers });
-  return <OpsDialog open onClose={busy ? () => undefined : onClose} title={"เพิ่ม" + dataTabs[tab]} description="กรอกข้อมูลเพื่อลงทะเบียนในองค์กร">
+  return <OpsDialog open onClose={busy ? () => undefined : onClose} title={"เพิ่ม" + dataTabs[tab]}>
     <form className="ops-stack" onSubmit={async (event) => {
       event.preventDefault();
       if (busy) return;
@@ -78,7 +78,7 @@ function EntityForm({ tab, options, farmers, season, onClose, onSaved }: FormOpt
           <textarea className="field h-auto min-h-24 mono" name={field.key} required placeholder='{"type":"Polygon","coordinates":[...]}' /></label>
           : <label className="ops-field" key={field.key}>{field.label}
             <input className="field" type={field.type ?? "text"} name={field.key} required={field.required} maxLength={field.key === "reason" ? 1000 : 150} /></label>)}</div>
-      {tab === "plots" && <a className="work-link" href={url("/map", { season })}>เปิดแผนที่เพื่อวาดขอบแปลง →</a>}
+      {tab === "plots" && <a className="work-link" href={url("/map", { season })}>เปิดแผนที่เพื่อวาดขอบแปลง</a>}
       {error && <Notice warning>{error}</Notice>}
       <div className="ops-footer"><Button variant="outline" type="button" onClick={onClose} disabled={busy}>ปิด</Button>
         <Button type="submit" disabled={busy}>{busy ? "กำลังบันทึก…" : "บันทึก"}</Button></div>
@@ -107,7 +107,7 @@ export function DataManagement({ tab, result, season, q, options, farmers, canWr
     return link({ id: r.id, offset: result.offset });
   }
   return <>
-    <PageHeading title="จัดการข้อมูล" description="จัดทะเบียนข้อมูลต้นทาง นำเข้าไฟล์ และตรวจประวัติการนำเข้า">
+    <PageHeading title="จัดการข้อมูล">
       {canForestix && <Button variant="outline" onClick={() => setDialog("forestix")}><FlaskConical />นำเข้าผล Forestix</Button>}
     </PageHeading>
     <nav className="ops-tabs" aria-label="ชุดข้อมูล">{Object.entries(dataTabs).map(([key, title]) =>

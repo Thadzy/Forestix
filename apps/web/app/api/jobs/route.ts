@@ -1,5 +1,5 @@
 import { after } from "next/server";
-import { requireUser } from "@/server/auth/access";
+import { analysisRoles, requireRole, requireUser } from "@/server/auth/access";
 import { requestUser } from "@/server/auth/request";
 import { database } from "@/server/db/client";
 import { apiError, requestIp, verifyOrigin } from "@/server/http";
@@ -16,7 +16,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     verifyOrigin(request);
-    const user = requireUser(await requestUser());
+    const user = requireRole(await requestUser(), analysisRoles);
     const job = await enqueueJob(database(), user, await request.json(), requestIp(request.headers));
     after(() => runJob(database(), job.id, job.organizationId));
     return Response.json({ job }, { status: 202 });

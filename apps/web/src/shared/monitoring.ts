@@ -4,8 +4,8 @@ export const statuses = {
   model: { GREEN: ["GREEN", "green"], AMBER: ["AMBER", "amber"], RED: ["RED", "red"], NO_RESULT: ["ข้อมูลไม่พอ", "insufficient"] },
   final: { VERIFIED_OK: ["ยืนยันแล้ว", "green"], PENDING: ["รอตรวจ", "amber"], NOT_ELIGIBLE: ["ไม่ผ่านการตรวจ", "red"], INSUFFICIENT_DATA: ["ข้อมูลไม่พอ", "insufficient"] },
   eligibility: { ELIGIBLE: ["รับซื้อได้", "green"], PENDING_REVIEW: ["ยังไม่ยืนยันสิทธิ์", "amber"], NOT_ELIGIBLE: ["ไม่มีสิทธิ์รับซื้อ", "red"], SUSPENDED: ["ระงับสิทธิ์", "red"] },
-  risk: { LOW: ["ต่ำ", "green"], MEDIUM: ["ปานกลาง", "amber"], HIGH: ["สูง", "red"], CRITICAL: ["วิกฤต", "red"], INSUFFICIENT_DATA: ["ข้อมูลไม่พอ", "insufficient"] },
-  case: { NEW: ["เปิดใหม่", "amber"], TRIAGED: ["คัดกรองแล้ว", "amber"], IN_INVESTIGATION: ["กำลังตรวจสอบ", "amber"], RESOLVED_FALSE_POSITIVE: ["ยืนยันว่าไม่ผิดปกติ", "green"], RESOLVED_CONFIRMED: ["ยืนยันความผิดปกติ", "red"], CLOSED: ["ปิดแล้ว", "insufficient"] },
+  risk: { LOW: ["ความเสี่ยงต่ำ · เขียว", "green"], MEDIUM: ["ความเสี่ยงปานกลาง · เหลือง", "amber"], HIGH: ["ความเสี่ยงสูง · แดง", "red"], CRITICAL: ["ความเสี่ยงวิกฤต · แดง", "red"], INSUFFICIENT_DATA: ["ข้อมูลไม่พอ", "insufficient"] },
+  case: { NEW: ["เปิดใหม่", "amber"], TRIAGED: ["คัดกรองแล้ว", "amber"], IN_INVESTIGATION: ["กำลังตรวจสอบ", "amber"], AWAITING_CONFIRMATION: ["รอเจ้าหน้าที่อีกคนยืนยัน", "amber"], RESOLVED_FALSE_POSITIVE: ["ยืนยันว่าไม่ผิดปกติ", "green"], RESOLVED_CONFIRMED: ["ยืนยันความผิดปกติ", "red"], CLOSED: ["ปิดแล้ว", "insufficient"] },
   job: { COMPLETED: ["เสร็จแล้ว", "green"], QUEUED: ["รอวิเคราะห์", "amber"], PROCESSING: ["กำลังวิเคราะห์", "amber"], FAILED: ["วิเคราะห์ไม่สำเร็จ", "red"], CANCELLED: ["ยกเลิกแล้ว", "insufficient"] },
   txn: { ACTIVE: ["บันทึกแล้ว", "green"], CANCELLED: ["ยกเลิกแล้ว", "insufficient"], SUSPECTED_DUPLICATE: ["อาจซ้ำ", "amber"], DUPLICATE: ["ยืนยันรายการซ้ำ", "red"], REJECTED: ["ไม่รับรายการ", "red"], PENDING_APPROVAL: ["รออนุมัติ", "amber"] },
 } as const;
@@ -16,11 +16,25 @@ export const colorModes: Record<ColorMode, string> = { model: "Model", risk: "Ri
 export const statusFor = (kind: StatusKind, value?: string | null): readonly [string, Tone] =>
   (statuses[kind] as Record<string, readonly [string, Tone]>)[value ?? ""] ?? ["ข้อมูลไม่พอ", "insufficient"];
 
-export const districtNames: Record<string, string> = {
-  "Mae Charim": "แม่จริม", Pua: "ปัว", "Tha Wang Pha": "ท่าวังผา", "Wiang Sa": "เวียงสา", "Santi Suk": "สันติสุข",
+const districtNames: Record<string, string> = {
+  "mueang nan": "เมืองน่าน", "mae charim": "แม่จริม", "ban luang": "บ้านหลวง", "na noi": "นาน้อย", pua: "ปัว",
+  "tha wang pha": "ท่าวังผา", "wiang sa": "เวียงสา", "thung chang": "ทุ่งช้าง", "chiang klang": "เชียงกลาง",
+  "na muen": "นาหมื่น", "santi suk": "สันติสุข", "bo kluea": "บ่อเกลือ", "song khwae": "สองแคว",
+  "phu phiang": "ภูเพียง", "chaloem phra kiat": "เฉลิมพระเกียรติ",
 };
-export const districtLabel = (district: string) => districtNames[district] ?? district;
+export const outsideNanDistrict = "นอกพื้นที่นำร่อง";
+export function districtLabel(district: string, outsideNan = false) {
+  if (outsideNan) return outsideNanDistrict;
+  const name = district.trim().toLowerCase().replaceAll("_", " ");
+  return Object.hasOwn(districtNames, name) ? districtNames[name] : district;
+}
+export const outsideNanWarning = "อยู่นอกพื้นที่นำร่องจังหวัดน่าน";
 export const provenanceLabels = { FORESTIX_TRAIN: "Forestix train", SYNTHETIC: "จำลอง", MOCK: "Mock model", USER: "นำเข้าโดยผู้ใช้" };
+
+export function syntheticContactPhone(farmer?: { phone: string | null; provenance: string }) {
+  const phone = farmer?.phone?.trim();
+  return farmer?.provenance === "SYNTHETIC" && phone && !phone.startsWith("SYN-PHONE-") ? phone : null;
+}
 
 export type MapPlot = {
   id: string; code: string; district: string; areaRai: string; geometry: PlotGeometry; centroid: [number, number];

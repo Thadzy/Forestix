@@ -26,7 +26,7 @@ export default async function PlotsPage({ searchParams }: { searchParams: Promis
   const page = Math.min(pages, params.number);
   const state = { ...params.filters, season: season?.code, sort: params.sort, dir: params.descending ? "desc" : undefined };
   return <>
-    <PageHeading title="ตรวจสอบแปลง" description="ค้นหาแปลงและเรียกดูผลโมเดล ผลตรวจของเจ้าหน้าที่ สิทธิ์รับซื้อ และ Risk">
+    <PageHeading title="ตรวจสอบแปลง">
       <Button asChild variant="outline"><Link href={url("/map", { season: season?.code })}><Map />เปิดแผนที่</Link></Button>
     </PageHeading>
     <PlotsTable key={JSON.stringify([page, state])} rows={rows.slice((page - 1) * listPageSize, page * listPageSize)} count={rows.length}

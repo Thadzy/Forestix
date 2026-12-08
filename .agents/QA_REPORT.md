@@ -48,3 +48,43 @@ Evidence (Claude re-run at a0c60e0): typecheck ok, lint ok, `npm test` 43/43, `n
 - QA-17 (S2, carry to B-06): /quota plot table shows negative 'คงเหลือ' (e.g. NAN-MC-0003 −232) for PENDING_REVIEW plots with provisional sales (approved 0 per D-005). Show remaining against approved quota only when ELIGIBLE; for PENDING show '—' + chip 'ยังไม่ยืนยันสิทธิ์' and sold vs theoretical cap.
 - QA-18 (S2, found by Firm 2026-12-07): Firm's local dev DB (.data/pglite) still held pre-QA-09 synthetic plots (axis-aligned rectangles on a 0.006° grid, e.g. NAN-TWP-0001) although current seed code makes irregular corridor plots → local DB was never re-created after the seed change. Claude moved it to .data/pglite-old-20261207 and re-ran migrate+seed (counts match). B-06: seed must detect a stale/older seed version and refuse or rebuild (store seed version in system_settings), and QUICKSTART must say how to reset.
 - QA-19 (S3, product, found by Firm): drawing a plot outside Nan (KMUTT, Bangkok) is accepted as NAN-UNK-0001. Expected by spec (Thailand bounds), but the UI should warn "อยู่นอกพื้นที่นำร่องจังหวัดน่าน" and use a neutral code prefix (not NAN-) for plots outside Nan; result is NO_RESULT → ข้อมูลไม่พอ (OFFLINE has no prediction for new geometry).
+
+## G-A03 review (2026-12-08 ~01:10, branch a-03-mvp-fixes @ edfe681, merged to main as e4a125b) — PASS with follow-ups
+Browser pass by Claude on localhost:3100 (fresh db:reset + seed, 1440x900 and 390x844):
+- Roles: login lists 4 demo accounts (admin, officer1, officer2, monitor). MONITOR: write buttons hidden; POST /api/transactions, /api/anomalies/run, /api/plots, /api/data/farmers → 403; GETs 200. OFFICER: run detection 200, create transaction 201, CSV import preview+commit 200 (1 row inserted).
+- Two-officer rule: officer1 proposes RESOLVED_CONFIRMED on a DEFORESTATION_RISK case (200), officer1 self-confirm → 403 "ต้องให้เจ้าหน้าที่อีกคนยืนยันรายการนี้", officer2 confirm → 200, confirmedBy = officer2.
+- QA-19 fixed: plot drawn at KMUTT (Bangkok) → code PLT-0001, plot page shows "อยู่นอกพื้นที่นำร่องจังหวัดน่าน".
+- QA-13/14 fixed (no 1 kg intakes, Txn ID nowrap). QA-16 fixed (no horizontal overflow at 1440 or 390; table becomes cards at 390). QA-17 fixed (no negative remaining on /quota; transaction form shows "เหลือก่อนถึงเพดาน" ≥ 0). QA-15 fixed (trace centres the selected lot at zoom 0.9, labels readable, "+N แปลงต้นทาง" toggle).
+- Irregular plot shapes and risk-reason panel OK.
+New:
+- QA-20 (S2, fixed by Claude on main): trace graph canvas renders black (#141414) when the OS/browser prefers dark mode, because @xyflow/react uses light-dark() and the app sets no color-scheme. Fix: `.ops-trace-canvas .react-flow { color-scheme: light }` in operations.css (the installed xyflow has no colorMode prop). Verified light canvas in browser with dark preference.
+- QA-21 (S3, B-06): farm contact phone shows internal code "SYN-PHONE-…" instead of a realistic synthetic number with a จำลอง chip.
+- QA-22 (S3, B-06): CSV-imported transactions get code "TXN-<uuid>" while UI-created ones and seed use short codes; use the same short sequence.
+- QA-23 (S3, B-06): plot page shows district enum "MUEANG_NAN" instead of the Thai label; district for plots outside Nan should be "นอกพื้นที่นำร่อง" rather than defaulting to a Nan district.
+
+## Unslop UI pass (2026-12-08 03:15, Claude, plan approved by Firm "แก้ทั้งหมดรวม KPI")
+Applied _codex_out/unslop-plan.md on main: page subtitles removed (U3), dialog/drawer descriptions that repeated titles removed (U4/U7; PageHeading/OpsDialog description now optional, Radix aria-describedby cleared when absent), arrows removed from work-links, KPI cells and command palette (U21), trace link names its target (U22), em dashes removed from demo banner and trace notice, constant DEMO pill removed (U9). U23: overview KPI strip leads with "รอตรวจ" and "Anomaly" (tinted, full-size numbers; others lighter); quota tab leads with "เกินเพดาน". Kept: transaction-form description, status key line, footer version/SHA/mode, meaningful arrows (old → new, seller → receiver), pagination "ถัดไป" arrow, icon-only mobile row link. Evidence: typecheck, lint, 116/116 tests; browser check of overview, quota, trace at 1440 on localhost:3000.
+
+## G-B07 review (2026-12-08 04:20, branch b-07-sentinel d70e659/fe87c0f by Codex A, merged as c50461c) — PASS
+- Claude re-ran in the b07 worktree: typecheck ok, lint ok, `npm test` 120/120, validate 112/0/0 both seeds (after migrate + seed of the worktree DB).
+- Code check: Planetary Computer origin fixed, `redirect: "error"`, abort signal/timeout, maxDuration 25 s, GET needs login, refresh POST limited to analysisRoles, images served from our API (CSP img-src 'self' ok).
+- Live on localhost:3000 (main + migration 0006): NAN-MC-0009 compare 200 in 4.96 s cold, 57 ms cached; PNG 200 image/png. Scenes 2025-12-01 (cloud 0.0005%) vs 2026-12-06 (cloud 73.6%, plot pixels usable, coverage 100%).
+- Screenshots (worktree _codex_out/screens/b07): GREEN/RED/synthetic at 1440 and 390 OK, empty state "ไม่มีภาพที่ใช้ได้ในเดือนนี้" OK, red change overlay OK.
+- Follow-ups (S3, B-06): "ส่งเคสตรวจสอบ" link shows even when change < threshold (spec: only when ≥ threshold); legend square for "ขอบแปลง" looks like a checkbox; images are ~14×14 px upscaled (true 10 m resolution) → add caption "ความละเอียด 10 ม./พิกเซล"; production needs migration 0006 + deploy (new RC, D-013 approval).
+
+## G-B06a review (2026-12-08 04:30, Codex A WIP 7d3ac29 committed by Claude after A quota ended; merged) — PASS
+- Claude gate in worktree: typecheck ok, lint ok, `npm test` 126/126, validate 112/0/0 both seeds, `npm run build` ok, `npm audit --omit=dev` 0 vulnerabilities (drizzle-orm ^0.45.2, postcss override 8.5.34 for next).
+- Browser on production build (localhost:3300, officer1): plot NAN-MC-0001 shows phone 082-422-0009 + "จำลอง" chip, district "แม่จริม" (no enum); CSV import commit → code TXN-0001; /api/health version = short SHA; /api/jobs/tick exports GET+POST with the same cron check (503 locally because CRON_SECRET is unset).
+- Closes QA-21, QA-22, QA-23, A-02 cron/version/audit follow-ups, B-07 follow-ups (review link only when reviewable change, line swatch, 10 m caption).
+
+## G-B05 review (2026-12-09 01:45, branch b-05-review 12ab622/775fa4a/549dc29 by Codex B, merged as 7133745) — PASS
+- Claude gate in worktree: typecheck ok, lint ok, `npm test` 152/152, validate 112/0/0, `npm audit --omit=dev` 0 vulnerabilities (the 2 critical/5 moderate are dev-only).
+- Code check: visit photo checks size ≤ 4 MB, MIME allow-list and magic bytes (JPG/PNG), stored in DB, served with org scope + `no-store` + `nosniff`; `requireDifferentConfirmer` blocks self-confirm (403); CSV via Papa `escapeFormulae`; policy table append-only by DB trigger (migration 0007 has no DROP/DELETE); only `plots/[id]/imagery` sets maxDuration.
+- Screenshots (worktree _codex_out/screens/b05, 14 files) reviewed: queue, case 1440/390 OK.
+- Not verified by Claude: logged-in browser run (relied on Codex B Playwright); Vercel function count (MCP lacks team scope) → deploy #3 must run `vercel build` first and stop if > 12 functions.
+- Follow-ups (B-06b): alert bell shows 80+ on first visit (no last-read yet) → cap "99+" or seed last-read at login; health version build-time constant.
+
+## G-B06b review (2026-12-09 02:25, branch b-06b-polish 8f73298 by Codex B) — PASS
+- Claude gate in worktree: typecheck ok, lint ok, 157/157 tests, validate PASS both seeds, `npm audit` (full tree) 0, build ok with APP_RELEASE_SHA → health route bundle contains the SHA.
+- Release version order: APP_RELEASE_SHA → VERCEL_GIT_COMMIT_SHA → git → "unavailable" (build time). Deploys must use local `vercel build` + `--prebuilt` or set APP_RELEASE_SHA.
+- Alert bell: first visit counts last 7 days only; shows "99+". Dev deps: vitest 4, overrides esbuild 0.25.12 / vite 7.3.8 (dev only).

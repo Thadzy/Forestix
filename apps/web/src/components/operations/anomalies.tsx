@@ -7,11 +7,12 @@ import { Button } from "@/components/ui/button";
 import { api, json, message } from "@/components/monitoring/api";
 import { KeyValues, PageHeading, StatusChip } from "@/components/monitoring/ui";
 import { ProvenanceBadge } from "@/components/provenance-badge";
+import { SyntheticContact } from "@/components/synthetic-contact";
 import { dateTime, districtLabel, statuses, url } from "@/shared/monitoring";
 import { anomalyLabels, type Option } from "@/shared/operations";
 import type { listAnomalies } from "@/server/anomaly/service";
 import type { Entities, Evidence } from "@/server/anomaly/detectors";
-import { Notice, OpsDialog, OpsTable, Pager, SelectField } from "./ui";
+import { Notice, OpsDialog, OpsTable, Pager, SelectField, useActionReady } from "./ui";
 
 type Result = Awaited<ReturnType<typeof listAnomalies>>;
 type Row = Result["items"][number];
@@ -57,25 +58,38 @@ function EvidenceLinks({ row, season }: { row: Row; season?: string }) {
   </>;
 }
 
-function AnomalyDrawer({ row, season, canManage, onClose, onChange }: {
-  row: Row; season?: string; canManage: boolean; onClose: () => void; onChange: () => void;
+function AnomalyDrawer({ row, plotPhone, season, canManage, actorId, onClose, onChange }: {
+  row: Row; plotPhone: string | null; season?: string; canManage: boolean; actorId: string; onClose: () => void; onChange: () => void;
 }) {
-  const [mode, setMode] = useState<"IN_INVESTIGATION" | "RESOLVED_FALSE_POSITIVE">();
+  const [mode, setMode] = useState<"IN_INVESTIGATION" | "RESOLVED_FALSE_POSITIVE" | "RESOLVED_CONFIRMED" | "CLOSED">();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const open = ["NEW", "TRIAGED", "IN_INVESTIGATION"].includes(row.status);
+  const hasProposal = !!row.confirmationProposedBy;
+  const mayConfirm = hasProposal && row.confirmationProposedBy !== actorId;
+  const actionText = {
+    IN_INVESTIGATION: "สร้างการตรวจสอบ",
+    RESOLVED_FALSE_POSITIVE: "ปิดเป็น false positive",
+    RESOLVED_CONFIRMED: mayConfirm ? "ยืนยันผลจากเจ้าหน้าที่อีกคน" : "เสนอผลตรวจพบการรุกพื้นที่",
+    CLOSED: "ปิดเคส",
+  };
   return <OpsDialog open drawer title={<span className="mono">{row.code}</span>} description={anomalyLabels[row.type] ?? row.type}
     onClose={busy ? () => undefined : onClose}>
     <div className="ops-stack">
       <div className="status-group"><StatusChip kind="risk" value={row.severity} /><StatusChip kind="case" value={row.status} />
         <ProvenanceBadge value={row.provenance} />{row.experimental && <Experimental />}</div>
       <KeyValues rows={[["Reason code", <code key="reason">{row.reasonCode}</code>], ["ตรวจพบ", dateTime(row.detectedAt)]]} />
+      {plotPhone && <KeyValues rows={[["เบอร์ติดต่อ", <SyntheticContact key="phone" phone={plotPhone} />]]} />}
       <p>{row.explanationTh}</p>
       <EvidenceLinks row={row} season={season} />
-      {row.investigationId && <a className="work-link" href={url("/review", { season, case: row.id, investigation: row.investigationId })}>เปิดการตรวจสอบ →</a>}
+      {row.investigationId && <a className="work-link" href={url("/review", { season, case: row.id, investigation: row.investigationId })}>เปิดการตรวจสอบ</a>}
+      {open && hasProposal && <Notice warning>รอเจ้าหน้าที่อีกคนยืนยัน · {row.confirmationReason}</Notice>}
+      {canManage && row.status === "RESOLVED_CONFIRMED" && <Button variant="outline" onClick={() => setMode("CLOSED")}>ปิดเคส</Button>}
       {canManage && open && <div className="ops-actions">
         {!row.investigationId && <Button onClick={() => { setMode("IN_INVESTIGATION"); setError(""); }}>สร้างการตรวจสอบ</Button>}
         <Button variant="outline" onClick={() => { setMode("RESOLVED_FALSE_POSITIVE"); setError(""); }}>ปิดเป็น false positive</Button>
+        {row.type === "DEFORESTATION_RISK" && (!hasProposal || mayConfirm) &&
+          <Button variant="outline" onClick={() => { setMode("RESOLVED_CONFIRMED"); setError(""); }}>{actionText.RESOLVED_CONFIRMED}</Button>}
       </div>}
       {error && <Notice warning>{error}</Notice>}
       {mode && <form className="ops-stack ops-drawer-section" onSubmit={async (e) => {
@@ -84,29 +98,31 @@ function AnomalyDrawer({ row, season, canManage, onClose, onChange }: {
         const reason = new FormData(e.currentTarget).get("reason");
         setBusy(true); setError("");
         try {
-          await api("/api/anomalies/" + row.id, json("PATCH", { status: mode, reason }));
+          await api("/api/anomalies/" + row.id, json("PATCH", { status: mode, reason, confirm: mode === "RESOLVED_CONFIRMED" && mayConfirm }));
           setMode(undefined); onChange();
         } catch (err) { setError(message(err)); }
         finally { setBusy(false); }
       }}>
-        <p>{mode === "IN_INVESTIGATION" ? "ส่งเคสเข้าคิวตรวจสอบพร้อมเหตุผล" : "บันทึกเหตุผลที่ยืนยันว่าเคสนี้ไม่ผิดปกติ"}</p>
+        <p>{actionText[mode]}</p>
         <label className="ops-field">เหตุผล<textarea name="reason" className="field h-auto min-h-20" minLength={3} maxLength={2000} required /></label>
         <div className="ops-actions"><Button variant="outline" type="button" disabled={busy} onClick={() => setMode(undefined)}>กลับ</Button>
-          <Button type="submit" disabled={busy}>{mode === "IN_INVESTIGATION" ? "ยืนยันสร้างการตรวจสอบ" : "ยืนยันปิดเป็น false positive"}</Button></div>
+          <Button type="submit" disabled={busy}>{mode === "IN_INVESTIGATION" || mode === "RESOLVED_FALSE_POSITIVE"
+            ? "ยืนยัน" + actionText[mode] : actionText[mode]}</Button></div>
       </form>}
     </div>
   </OpsDialog>;
 }
 
 function Experimental() {
-  return <span className="ops-tag mono inline-flex items-center gap-1"><FlaskConical size={12} aria-hidden="true" /> EXPERIMENTAL</span>;
+  return <span className="ops-tag ops-experimental mono whitespace-nowrap"><FlaskConical size={12} aria-hidden="true" /> EXPERIMENTAL</span>;
 }
 
-export function Anomalies({ data, selected, filters, season, selectedSeason, seasonId, seasons, districts, canManage, missing }: {
-  data: Result; selected?: Row; filters: Params; season?: string; selectedSeason?: string; seasonId?: string; seasons: Option[]; districts: string[];
-  canManage: boolean; missing: boolean;
+export function Anomalies({ data, selected, plotPhone, filters, season, selectedSeason, seasonId, seasons, districts, canManage, actorId, missing }: {
+  data: Result; selected?: Row; plotPhone: string | null; filters: Params; season?: string; selectedSeason?: string; seasonId?: string; seasons: Option[]; districts: string[];
+  canManage: boolean; actorId: string; missing: boolean;
 }) {
   const router = useRouter();
+  const actionReady = useActionReady();
   const [state, setState] = useState<{ message: string; error?: boolean }>();
   const [busy, setBusy] = useState(false);
   const [mobileFilters, setMobileFilters] = useState(false);
@@ -114,8 +130,8 @@ export function Anomalies({ data, selected, filters, season, selectedSeason, sea
   const cases = Object.entries(anomalyLabels).filter(([key]) => key !== "MODEL_REVIEW_REQUIRED");
   const total = Object.values(data.counts).reduce((sum, count) => sum + count, 0);
   return <>
-    <PageHeading title="ศูนย์ Anomaly" description="ตรวจสัญญาณความผิดปกติ เปิดหลักฐาน และส่งเคสเข้าตรวจสอบ">
-      {canManage && <Button variant="outline" disabled={busy} onClick={async () => {
+    <PageHeading title="ศูนย์ Anomaly">
+      {canManage && <Button variant="outline" disabled={!actionReady || busy} onClick={async () => {
         setBusy(true); setState(undefined);
         try {
           const result = await api<{ detected: number; created: number }>("/api/anomalies/run", json("POST", { seasonId }));
@@ -156,10 +172,13 @@ export function Anomalies({ data, selected, filters, season, selectedSeason, sea
       <div className="min-w-0">
         <OpsTable label="รายการ Anomaly" manageColumns rows={data.items} rowHref={(r) => link({ case: r.id })} columns={[
           { key: "type", label: "ประเภท / Case ID", cell: (r) => <div><a className="work-link" href={link({ case: r.id })}>{anomalyLabels[r.type]}</a>
-            <small className="mono muted block" title={r.code}>{r.code.slice(0, 13)}</small>{r.experimental && <Experimental />}</div> },
+            <small className="mono muted block" title={r.code}>{r.code.slice(0, 13)}</small>
+            <small className="mono muted block whitespace-nowrap">{dateTime(r.detectedAt)}</small>{r.experimental && <Experimental />}</div> },
           { key: "severity", label: "ระดับ", priority: true, cell: (r) => <StatusChip kind="risk" value={r.severity} /> },
-          { key: "reason", label: "Reason code", cell: (r) => <code className="ops-reason" title={r.reasonCode}>{r.reasonCode}</code> },
-          { key: "description", label: "คำอธิบาย", priority: true, cell: (r) => <span className="ops-ellipsis" title={r.explanationTh}>{r.explanationTh}</span> },
+          { key: "description", label: "คำอธิบาย", priority: true, cell: (r) => <div>
+            <code className="ops-reason" title={r.reasonCode}>{r.reasonCode}</code>
+            <span className="ops-ellipsis" title={r.explanationTh}>{r.explanationTh}</span>
+          </div> },
           { key: "entities", label: "รายการเกี่ยวข้อง", cell: (r) => {
             const rel = r.relatedEntities as Entities;
             return <div className="ops-entities">{r.plotCode && <span className="ops-tag mono">{r.plotCode}</span>}
@@ -168,15 +187,14 @@ export function Anomalies({ data, selected, filters, season, selectedSeason, sea
               {!!rel.farmerIds?.length && <span className="ops-tag">{rel.farmerIds.length} เกษตรกร</span>}
               {!!rel.vehicleIds?.length && <span className="ops-tag">{rel.vehicleIds.length} รถ</span>}</div>;
           } },
-          { key: "detected", label: "ตรวจพบ", cell: (r) => <span className="mono">{dateTime(r.detectedAt)}</span> },
           { key: "status", label: "สถานะ", priority: true, cell: (r) => <StatusChip kind="case" value={r.status} /> },
           { key: "case", label: "การตรวจสอบ", cell: (r) => r.investigationId
-            ? <a className="work-link" href={url("/review", { season, case: r.id, investigation: r.investigationId })}>เปิด →</a> : "—" },
+            ? <a className="work-link" href={url("/review", { season, case: r.id, investigation: r.investigationId })}>เปิด</a> : "—" },
         ]} />
         <Pager {...data} href={(offset) => link({ offset })} />
       </div>
     </div>
-    {selected && <AnomalyDrawer key={selected.id} row={selected} season={selectedSeason}
+    {selected && <AnomalyDrawer key={selected.id} row={selected} plotPhone={plotPhone} season={selectedSeason} actorId={actorId}
       canManage={canManage} onClose={() => router.replace(link(), { scroll: false })} onChange={() => window.location.reload()} />}
   </>;
 }

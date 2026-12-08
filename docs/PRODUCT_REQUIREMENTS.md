@@ -8,17 +8,18 @@ Existing traceability systems (CPF/BKP style) answer "is the *declared plot* cle
 In the Forestix team's 60-plot blind test (Wiang Sa and Santi Suk), `37/60` plots (`61.7%`) were classified `AMBER`, making a structured human-in-the-loop review queue essential rather than optional.
 
 ## 2. Users & Roles (Server-Enforced RBAC)
-WoodSense enforces 7 roles server-side on every route handler and server action via `requireRole()`, scoped to the session's `organization_id` (an organization represents one buyer group, e.g., the demo org `"WoodSense Demo Feed Co."`):
 
-| Role | Primary Scope & Permissions |
-|---|---|
-| `ADMIN` | Full org access: view all pages, manage plots/transactions, run ML/detection, assign/investigate/decide/approve cases (approve ≠ decider), file appeals, export reports, manage users/policies/settings and demo reset. |
-| `COMPLIANCE_OFFICER` | Full org operational access: view all pages, manage plots/transactions, run ML/detection, assign/investigate/decide/approve cases (≠ decider), file appeals, export reports; read-only access to policy settings. |
-| `REVIEWER` | View all org pages (no settings), run ML analysis/detection, investigate cases (notes/info requests), record review decisions, export reports. Cannot assign cases, approve decisions, or edit plots/transactions. |
-| `FACTORY` | View org pages (no settings), create/import factory intake transactions, cancel/return/adjust own transactions, export reports. |
-| `AGGREGATOR` | View own network only, create/import and cancel/return/adjust own transactions, file appeals, export own reports. |
-| `COLLECTOR` | View own supplier scope only, create/edit/draw/upload GeoJSON for own farmers' plots, create/import and cancel/return/adjust own transactions, file appeals, export own reports. |
-| `VIEWER` | Read-only access across org pages (no settings) and reports/export. |
+Business data is scoped to the authenticated session's organization under D-020.
+
+| Capability | ADMIN · ผู้ดูแลระบบ | OFFICER · เจ้าหน้าที่ตรวจสอบ | MONITOR · ผู้ติดตาม |
+|---|---|---|---|
+| Read org data and export CSV | Yes | Yes | Yes |
+| Register or edit plots, run analysis and detection, enter or import data | Yes | Yes | — |
+| Work cases and record decisions | Yes | Yes | — |
+| Confirm encroachment or approve a pending adjustment | Different account from proposer | Different account from proposer | — |
+| Open settings and run validation via API | Yes | — | — |
+
+Collectors, aggregators and factories are registered supply-chain entities. Officers enter or import their records.
 
 ## 3. Scope Prioritisation
 
@@ -58,7 +59,7 @@ WoodSense enforces 7 roles server-side on every route handler and server action 
 8. **P8 Review Queue (`/review`, `/review/[caseId]`)** — Prioritised investigator queue (`My Cases`, `Unassigned`, `All`, `Closed`) and a 3-zone case workspace displaying read-only Forestix model results alongside a 4-step investigation panel (`Triage → Info/Field Visit → Decision → Close`), timestamped notes, evidence attachments, two-person decision approval, appeals, and training-feedback export marking.
 9. **P9 Data Management (`/data`)** — Administrative data workspace with sub-tabs for Farmers, Plots, Suppliers, Vehicles, Crop Seasons, Transactions, Lots, Factory Intakes, and Import Jobs, providing CRUD forms, template downloads, a 4-step CSV/GeoJSON import wizard with schema validation and preview, and an offline Forestix results uploader (`predictions.json`/`.csv` + SVG archive).
 10. **P10 Reports & Audit (`/reports`, `/reports/print/...`)** — Reporting hub containing printable A4 HTML and CSV exports (Plot Verification, Anomaly, Supplier Risk, Mass Balance, Investigation), an immutable Audit Trail viewer with expandable JSON before/after diffs, and a Validation tab comparing live-measured product validation metrics (dual-seed precision/recall) separately from Forestix team blind-test metrics.
-11. **P11 Settings (`/settings`)** — Admin-only configuration hub (Compliance read-only for policies) managing users, roles/permissions, organization metadata, versioned policies (cutoff date, yield cap `kg/rai`, over-quota blocking, mass-balance tolerance, two-person approval), editable risk rules/thresholds, ML adapter mode (`MOCK`/`OFFLINE`/`LIVE`) with connection testing, in-app notification preferences, and demo data reset.
+11. **P11 Settings (`/settings`)** — Admin-only configuration hub for users, roles, organization metadata, versioned policies, risk rules, ML adapter configuration, notification preferences and demo data reset. The MVP shows a placeholder for this hub under D-022.
 
 ## 5. Business Rules
 
@@ -121,7 +122,7 @@ Risk scores are computed per plot+season (and supplier/lot for mass-balance) usi
 
 ### 5.7 Two-Person Approval & Appeals
 - Recording a review decision requires selecting `VERIFIED_OK`, `NOT_ELIGIBLE`, or `INSUFFICIENT_DATA`, entering a reason (`≥ 20` characters), and attaching `≥ 1` evidence reference.
-- When the active policy enables two-person approval, submitting a decision transitions the case to `DECIDED` awaiting approval by a `COMPLIANCE_OFFICER` or `ADMIN` who is **not** the original decider.
+- D-020 requires another `OFFICER` or `ADMIN` to confirm an encroachment decision or a decision changing eligibility. The full eligibility workflow remains in B-05.
 - Decided/closed cases may be appealed (`APPEALED`), routing to re-review by a different reviewer. Closing a case requires an approved decision and logs an audit entry.
 
 ## 6. Non-Functional Requirements

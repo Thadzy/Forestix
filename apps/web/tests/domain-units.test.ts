@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { PlotGeometry } from "@/shared/domain";
+import { syntheticContactPhone } from "@/shared/monitoring";
 import { readJson } from "@/server/api/domain";
 import { areaRai, overlap, plotGeometry } from "@/server/geo/geometry";
 import { massBalance } from "@/server/ledger/balance";
 import { riskLevel } from "@/server/risk/engine";
+import { compareTransactionCodes, transactionCode } from "@/server/transactions/codes";
 import { createSchema, documentHash } from "@/server/transactions/contracts";
 import { parseTransactionCsv } from "@/server/transactions/import";
 import { compareCases } from "@/server/validation/service";
@@ -11,6 +13,17 @@ import { compareCases } from "@/server/validation/service";
 export function rectangle(x: number, y: number, width = .001): PlotGeometry {
   return { type: "Polygon", coordinates: [[[x, y], [x + width, y], [x + width, y + width], [x, y + width], [x, y]]] };
 }
+
+it("renders synthetic contact numbers and hides legacy or user contacts", () => {
+  expect(syntheticContactPhone({ phone: "081-234-5678", provenance: "SYNTHETIC" })).toBe("081-234-5678");
+  expect(syntheticContactPhone({ phone: "SYN-PHONE-1", provenance: "SYNTHETIC" })).toBeNull();
+  expect(syntheticContactPhone({ phone: "081-234-5678", provenance: "USER" })).toBeNull();
+});
+
+it("sorts transaction sequences numerically across digit widths and accepts legacy codes", () => {
+  expect(["TXN-SYN-0001", transactionCode(10_000), transactionCode(9_999)].sort(compareTransactionCodes))
+    .toEqual(["TXN-9999", "TXN-10000", "TXN-SYN-0001"]);
+});
 
 describe("geospatial rules", () => {
   it("computes Rai, actual polygon intersections, and duplicate geometries independent of ring order", () => {

@@ -64,17 +64,17 @@ export function QuotaPageView({ view, season, filters, missing }: { view: View; 
   const navigation = [["quota", "โควตาแปลง"], ["balance", "Mass balance"], ["alerts", "การแจ้งเตือน"]] as const;
   const pagination = view.tab === "quota" ? view.quota : view.tab === "balance" ? view.balance : view.alerts;
   return <>
-    <PageHeading title="โควตา & Mass Balance" description="ติดตามเพดานผลผลิต ยอดรับซื้อ และการเคลื่อนไหวสต็อกตามฤดูกาล" />
+    <PageHeading title="โควตา & Mass Balance" />
     <nav className="ops-tabs" aria-label="โควตาและสมดุลมวล">{navigation.map(([value, label]) =>
       <a key={value} href={url("/quota", { season, tab: value === "quota" ? undefined : value })} aria-current={view.tab === value ? "page" : undefined}>{label}</a>)}</nav>
     <div className="ops-stack">
       {missing && <Notice warning>ไม่พบรายการบัญชีที่เลือก</Notice>}
       {view.tab === "quota" && <>
         <div className="ops-quota-kpis"><KpiStrip items={[
+          { label: "เกินเพดาน", value: quantity(view.quota.totals.overQuotaPlots, 0), unit: "แปลง", href: link({ filter: "over", offset: undefined }), emphasis: true },
           { label: "โควตาอนุมัติ", value: quantity(view.quota.totals.approvedKg / 1000, 1, true), unit: "t", href: link({ eligibility: "ELIGIBLE", filter: undefined, offset: undefined }) },
           { label: "ยอดขาย", value: quantity(view.quota.totals.salesKg / 1000, 1, true), unit: "t", href: url("/transactions", { season, type: "PURCHASE" }) },
           { label: "โควตาคงเหลือ", value: quantity(view.quota.totals.remainingKg / 1000, 1, true), unit: "t", href: link({ filter: undefined, offset: undefined }) },
-          { label: "เกินเพดาน", value: quantity(view.quota.totals.overQuotaPlots, 0), unit: "แปลง", href: link({ filter: "over", offset: undefined }) },
         ]} /></div>
         <form action="/quota" className="ops-filter">
           <input type="hidden" name="season" value={season ?? ""} />
@@ -93,7 +93,7 @@ export function QuotaPageView({ view, season, filters, missing }: { view: View; 
           { key: "sales", label: "ยอดขาย (kg)", numeric: true, cell: (r) => quantity(r.salesKg) },
           { key: "returns", label: "คืน / หักยอด (kg)", numeric: true, cell: (r) => quantity(r.returnsKg) },
           { key: "remaining", label: "คงเหลือ (kg)", priority: true, numeric: true, cell: (r) => quantity(r.remainingKg) },
-          { key: "pct", label: "ใช้โควตา", priority: true, cell: (r) => <div><QuotaBar value={r.utilizationPct} compact />
+          { key: "pct", label: "อัตราขายต่อเพดาน %", priority: true, cell: (r) => <div><QuotaBar value={r.salesToCapPct} compact />
             {r.overQuota && <a className="work-link" href={url("/anomalies", { season, type: "YIELD_MISMATCH", plotId: r.plotId })}>เกินเพดาน</a>}</div> },
         ]} />
       </>}
@@ -116,10 +116,10 @@ export function QuotaPageView({ view, season, filters, missing }: { view: View; 
             {r.varianceKg > 0 ? <OctagonAlert aria-hidden="true" /> : <CircleCheck aria-hidden="true" />}{r.varianceKg > 0 ? "จ่ายเกินสต็อก" : "สมดุล"}</span> },
           { key: "risk", label: "Risk", cell: (r) => r.risk ? <BalanceRisk risk={r.risk} /> : "—" },
         ]} />
-        {view.ledger && <OpsDialog open drawer title={view.ledger.name} description="รายการเคลื่อนไหวและยอดคงเหลือตามเวลา"
+        {view.ledger && <OpsDialog open drawer title={view.ledger.name}
           onClose={() => router.replace(link({ ledger: undefined, entry: undefined }), { scroll: false })}>
           <div className="ops-stack">
-            {view.balance.level === "LOT" && <a className="work-link" href={url("/trace", { season, lot: view.ledger.id })}>เปิดเส้นทางล็อต →</a>}
+            {view.balance.level === "LOT" && <a className="work-link" href={url("/trace", { season, lot: view.ledger.id })}>เปิดเส้นทางล็อต</a>}
             <OpsTable label="รายการเคลื่อนไหวสต็อก" rows={view.ledger.timeline ?? []} columns={[
               { key: "time", label: "เวลา", cell: (r) => <span className="mono" id={r.id}>{dateTime(r.occurredAt)}{filters.entry === r.id && <strong> · หลักฐาน</strong>}</span> },
               { key: "movement", label: "รายการ", priority: true, cell: (r) => r.transactionId
@@ -132,7 +132,7 @@ export function QuotaPageView({ view, season, filters, missing }: { view: View; 
         </OpsDialog>}
       </>}
       {view.tab === "alerts" && <OpsTable label="แจ้งเตือนโควตาและสมดุลมวล" rows={view.alerts.items} columns={[
-        { key: "type", label: "ประเภท", cell: (r) => <a className="work-link" href={url("/anomalies", { season, case: r.id })}>{anomalyLabels[r.type]} →</a> },
+        { key: "type", label: "ประเภท", cell: (r) => <a className="work-link" href={url("/anomalies", { season, case: r.id })}>{anomalyLabels[r.type]}</a> },
         { key: "severity", label: "ระดับ", priority: true, cell: (r) => <StatusChip kind="risk" value={r.severity} /> },
         { key: "detail", label: "รายละเอียด", priority: true, cell: (r) => r.explanationTh },
         { key: "status", label: "สถานะ", priority: true, cell: (r) => <StatusChip kind="case" value={r.status} /> },

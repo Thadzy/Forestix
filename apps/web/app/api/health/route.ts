@@ -21,7 +21,8 @@ export async function GET() {
     adapterHealth(),
   ]);
   const status = db === "error" ? "error" : adapter.health.ok ? "ok" : "degraded";
-  return Response.json({ status, db, adapter, version: process.env.WOODSENSE_VERSION, time: new Date().toISOString() }, {
+  const version = process.env.WOODSENSE_VERSION ?? "unavailable";
+  return Response.json({ status, db, adapter, version, time: new Date().toISOString() }, {
     status: db === "ok" ? 200 : 503,
     headers: { "Cache-Control": "no-store" },
   });

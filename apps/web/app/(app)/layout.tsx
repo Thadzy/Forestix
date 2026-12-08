@@ -17,9 +17,9 @@ export default async function ProtectedLayout({ children }: { children: React.Re
         notInArray(anomalyCases.status, ["CLOSED", "RESOLVED_FALSE_POSITIVE", "RESOLVED_CONFIRMED"]))),
   ]);
   return (
-    <AppShell userName={user.name} roles={user.roles} admin={user.roles.includes("ADMIN")}
+    <AppShell userId={user.id} userName={user.name} roles={user.roles}
       settingsAccess={user.roles.some((role) => settingsRoles.some((allowed) => allowed === role))}
-      seasons={seasons} version={process.env.WOODSENSE_VERSION ?? "unknown"}
+      seasons={seasons} version={process.env.WOODSENSE_VERSION ?? "unavailable"}
       mode={adapterModeSchema.safeParse(process.env.FORESTIX_MODE || "OFFLINE").data ?? "—"} reviewCount={reviews.count}>
       {children}
     </AppShell>

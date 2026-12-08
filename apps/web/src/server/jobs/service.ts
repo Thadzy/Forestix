@@ -60,7 +60,6 @@ export async function readJob(db: Database, user: SessionUser, rawId: unknown) {
 
 export async function listJobs(db: Database, user: SessionUser, rawLimit: unknown) {
   const count = z.coerce.number().int().min(1).max(100).default(25).parse(rawLimit);
-  requireRole(user, analysisRoles);
   return db.select().from(analysisJobs).where(orgScope(analysisJobs.organizationId, user))
     .orderBy(desc(analysisJobs.createdAt)).limit(count);
 }

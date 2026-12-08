@@ -13,7 +13,7 @@ import type { listTransactions } from "@/server/transactions/service";
 import type { TransactionOptions } from "@/server/transactions/ops-options";
 import { ImportWizard } from "./import-wizard";
 import { TransactionForm } from "./transaction-form";
-import { Notice, OpsDialog, OpsTable, Pager, SelectField } from "./ui";
+import { Notice, OpsDialog, OpsTable, Pager, SelectField, useActionReady } from "./ui";
 
 type Result = Awaited<ReturnType<typeof listTransactions>>;
 type Row = Result["items"][number];
@@ -35,7 +35,7 @@ function TransactionDrawer({ row, season, canReview, canApprove, onClose, onChan
   const txnLink = (id: string) => url("/transactions", { season, txn: id });
   const plotLink = (id: string) => url("/plots/" + id, { season });
   const corrections = ["CANCELLATION", "RETURN", "ADJUSTMENT"] as const;
-  return <OpsDialog open drawer onClose={busy ? () => undefined : onClose} title={<span className="mono">{row.code}</span>} description="รายละเอียดธุรกรรม">
+  return <OpsDialog open drawer onClose={busy ? () => undefined : onClose} title={<span className="mono">{row.code}</span>}>
     <div className="ops-stack">
       <div className="status-group"><StatusChip kind="txn" value={row.effectiveStatus} /><ProvenanceBadge value={row.provenance} /></div>
       <KeyValues rows={[
@@ -43,7 +43,7 @@ function TransactionDrawer({ row, season, canReview, canApprove, onClose, onChan
         ["ผู้ขาย / ผู้ส่ง", row.farmer?.name ?? (row.type === "TRANSFER" ? row.supplier?.name : row.counterparty?.name)],
         ["ผู้รับ", row.type === "TRANSFER" ? row.counterparty?.name : row.supplier?.name],
         ["แปลงต้นทาง", row.plot && <a className="work-link mono" href={plotLink(row.plot.id)}>{row.plot.code}</a>],
-        ["ล็อต", row.lot && <a className="work-link mono" href={url("/trace", { lot: row.lot.id, season })}>{row.lot.code} →</a>],
+        ["ล็อต", row.lot && <a className="work-link mono" href={url("/trace", { lot: row.lot.id, season })}>{row.lot.code}</a>],
         ["น้ำหนัก", quantity(row.weightKg) + " kg"], ["ความชื้น", row.moisturePct === null ? "—" : quantity(row.moisturePct) + "%"],
         ["Ext. Ref", row.externalRef], ["เลขที่เอกสาร", row.documentNumber], ["เหตุผล", row.reason],
         ["รายการต้นฉบับ", row.original && <a className="work-link mono" href={txnLink(row.original.id)}>{row.original.code ?? row.original.id}</a>],
@@ -72,7 +72,7 @@ function TransactionDrawer({ row, season, canReview, canApprove, onClose, onChan
       </section>
       <div className="ops-actions">
         {row.canCorrect && corrections.map((value) => <Button key={value} variant="outline" onClick={() => setAction(value)}>{actionLabels[value]}</Button>)}
-        {canApprove && row.effectiveStatus === "PENDING_APPROVAL" && <Button onClick={() => setAction("APPROVE")}>{actionLabels.APPROVE}</Button>}
+        {canApprove && row.canApprove && <Button onClick={() => setAction("APPROVE")}>{actionLabels.APPROVE}</Button>}
       </div>
       {error && <Notice warning>{error}</Notice>}
       {action && <section className="ops-drawer-section">
@@ -116,6 +116,7 @@ export function Transactions({ result, selected, filters, season, options, canWr
   canWrite: boolean; canReview: boolean; canApprove: boolean; missing: boolean;
 }) {
   const [dialog, setDialog] = useState<"create" | "import">();
+  const actionReady = useActionReady();
   const router = useRouter();
   const link = (patch: Filters = {}) => url("/transactions", { ...filters, season, ...patch });
   const reset = () => link({ txn: undefined });
@@ -124,10 +125,10 @@ export function Transactions({ result, selected, filters, season, options, canWr
     sorted: filters.sort === ascending ? "ascending" as const : filters.sort === descending ? "descending" as const : undefined,
   });
   return <>
-    <PageHeading title="ธุรกรรม" description="ดูยอดรับซื้อ โอน และรับเข้าโรงงาน พร้อมตรวจเอกสารและรายการซ้ำ">
+    <PageHeading title="ธุรกรรม">
       {canWrite && <>
-        <Button onClick={() => setDialog("create")}><Plus />สร้างธุรกรรม</Button>
-        <Button variant="outline" onClick={() => setDialog("import")}><FileUp />นำเข้า CSV</Button>
+        <Button disabled={!actionReady} onClick={() => setDialog("create")}><Plus />สร้างธุรกรรม</Button>
+        <Button variant="outline" disabled={!actionReady} onClick={() => setDialog("import")}><FileUp />นำเข้า CSV</Button>
       </>}
       <Button asChild variant="outline"><a href={url("/api/transactions/export", { ...filters,
         txn: undefined, offset: undefined, seasonId: options.seasons.find((r) => r.code === season)?.id })}><Download />Export CSV</a></Button>

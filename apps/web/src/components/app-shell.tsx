@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowLeftRight, BarChart3, ChevronDown, CircleUserRound, ClipboardCheck, Database, FileText, GitBranch,
-  Info, LayoutDashboard, Map, Menu, ScanLine, Settings, TriangleAlert,
+  LayoutDashboard, Map, Menu, ScanLine, Settings, TriangleAlert,
 } from "lucide-react";
 import { logout } from "../../app/(auth)/login/actions";
 import { navigation } from "@/shared/navigation";
@@ -13,14 +13,17 @@ import { Button } from "./ui/button";
 import { DemoBanner } from "./demo-banner";
 import { CommandPalette } from "./command-palette";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
+import { ReviewAlerts } from "./review/alerts";
+
+import { roleLabels, type Role } from "@/shared/domain";
 
 const icons = [LayoutDashboard, Map, ScanLine, ArrowLeftRight, BarChart3, GitBranch, TriangleAlert, ClipboardCheck, Database, FileText, Settings];
 
-export function AppShell({ children, userName, roles, admin, settingsAccess, seasons, version, mode, reviewCount }: {
+export function AppShell({ children, userId, userName, roles, settingsAccess, seasons, version, mode, reviewCount }: {
   children: React.ReactNode;
+  userId: string;
   userName: string;
-  roles: string[];
-  admin: boolean;
+  roles: Role[];
   settingsAccess: boolean;
   seasons: { code: string; name: string }[];
   version: string;
@@ -39,12 +42,13 @@ export function AppShell({ children, userName, roles, admin, settingsAccess, sea
   }, []);
   const requestedSeason = params.get("season");
   const season = seasons.find(({ code }) => code === requestedSeason)?.code ?? seasons[0]?.code ?? "";
+  const roleName = roles.map((role) => roleLabels[role]).join(" · ");
   const heading = navigation.find(({ slug }) => `/${slug}` === pathname || !!slug && pathname.startsWith(`/${slug}/`))?.label;
   const commandPages = navigation.filter(({ slug }) => slug !== "settings" || settingsAccess);
   const nav = (
     <nav className="nav-list" aria-label="เมนูหลัก">
       {navigation.map(({ slug, label, hint }, index) => {
-        if (slug === "settings" && !admin) return null;
+        if (slug === "settings" && !settingsAccess) return null;
         const Icon = icons[index];
         const active = pathname === `/${slug}` || !!slug && pathname.startsWith(`/${slug}/`);
         return (
@@ -100,13 +104,15 @@ export function AppShell({ children, userName, roles, admin, settingsAccess, sea
               </select>
             </label>
             <CommandPalette pages={commandPages} season={season} />
-            <span className="demo-pill"><Info aria-hidden="true" />DEMO</span>
+            <ReviewAlerts key={userId} userId={userId} season={season} />
             <details className="user-menu">
               <summary className="icon-button" title="บัญชีผู้ใช้" aria-label="บัญชีผู้ใช้">
-                <CircleUserRound aria-hidden="true" /><span>{userName}</span><ChevronDown aria-hidden="true" />
+                <CircleUserRound aria-hidden="true" />
+                {userName !== roleName && <span className="user-name">{userName}</span>}
+                <span className="user-role">{roleName}</span><ChevronDown aria-hidden="true" />
               </summary>
               <div className="user-popover">
-                <p>{userName}</p><p className="muted">{roles.join(" · ")}</p>
+                <p>{userName}</p><p className="muted">{roleName}</p>
                 <form action={logout}><Button type="submit" variant="outline">ออกจากระบบ</Button></form>
               </div>
             </details>

@@ -6,7 +6,7 @@ import { FileUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api, json, message, UiError } from "@/components/monitoring/api";
 import { csvColumns, forestixColumns, uploadLimit, type ImportSummary } from "@/shared/operations";
-import { quantity } from "@/shared/monitoring";
+import { districtLabel, outsideNanWarning, quantity } from "@/shared/monitoring";
 import { DownloadText, Notice, OpsDialog, OpsTable } from "./ui";
 
 type Kind = keyof typeof csvColumns | "plots" | "intakes" | "forestix";
@@ -68,7 +68,7 @@ export function ImportWizard({ kind, onClose, onCommit }: { kind: Kind; onClose:
   const summary = result ?? preview;
   const close = result ? onCommit : onClose;
   const heading = forestix ? "นำเข้าผล Forestix" : geo ? "นำเข้า GeoJSON" : "นำเข้า CSV";
-  return <OpsDialog open onClose={busy ? () => undefined : close} title={heading} description="ตรวจไฟล์และรายการก่อนบันทึกข้อมูล">
+  return <OpsDialog open onClose={busy ? () => undefined : close} title={heading}>
     <ol className="ops-steps">{stepNames.map((title, index) => <li key={title} aria-current={step === index ? "step" : undefined}>
       <span>{index + 1}</span>{title}
     </li>)}</ol>
@@ -87,6 +87,7 @@ export function ImportWizard({ kind, onClose, onCommit }: { kind: Kind; onClose:
     </div>}
     {step === 1 && preview && <div className="ops-stack">
       <Notice>อ่าน {file?.name} ได้แล้ว ตรวจ {quantity(preview.total, 0)} รายการ</Notice>
+      {!!preview.outsideNan && <Notice warning>{outsideNanWarning} · {quantity(preview.outsideNan, 0)} แปลง</Notice>}
       <p>ระบบจับคู่{geo ? "ข้อมูล FeatureCollection และ properties" : "คอลัมน์ตามชื่อในเทมเพลต"} พบข้อผิดพลาด {quantity(preview.invalid, 0)} รายการ</p>
       {preview.errors.length > 0 && <p className="muted">แถว {preview.errors.slice(0, 3).map((row) => row.row + " · " + row.error).join(" / ")}</p>}
     </div>}
@@ -96,8 +97,8 @@ export function ImportWizard({ kind, onClose, onCommit }: { kind: Kind; onClose:
         {!!summary.warned && ` · มีคำเตือน ${summary.warned}`}</Notice>
       {step === 2 && <OpsTable label="ตัวอย่าง 50 รายการแรก" rows={preview?.preview ?? []} columns={[
         { key: "row", label: "แถว", cell: (r) => r.row },
-        { key: "label", label: "ข้อมูล", priority: true, cell: (r) => [r.code, r.label ?? r.district].filter(Boolean).join(" · ") || "—" },
-        { key: "status", label: "ผลตรวจ", priority: true, cell: (r) => r.error ?? (r.warnings?.length
+        { key: "label", label: "ข้อมูล", priority: true, cell: (r) => [r.code, r.label ?? (r.district && districtLabel(r.district, r.warning === outsideNanWarning))].filter(Boolean).join(" · ") || "—" },
+        { key: "status", label: "ผลตรวจ", priority: true, cell: (r) => r.error ?? r.warning ?? (r.warnings?.length
           ? r.warnings.map((w) => w.message + (w.kg ? ` ${quantity(w.kg)} kg` : "")).join(" · ") : r.status === "SKIPPED" ? "มีรายการแล้ว" : "ใช้ได้") },
       ]} />}
       {step === 3 && !result && <p>ระบบจะตรวจข้อมูลอีกครั้งและบันทึกแถวที่ใช้ได้ พร้อมประวัติการนำเข้า</p>}

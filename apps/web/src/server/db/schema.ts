@@ -1,11 +1,13 @@
 import { sql } from "drizzle-orm";
 import {
-  boolean, check, date, doublePrecision, index, integer, jsonb, numeric,
+  boolean, check, customType, date, doublePrecision, index, integer, jsonb, numeric,
   pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid, type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import {
   adapterModes, anomalyTypes, caseTypes, jobStates, modelStatuses, roleCodes, type PlotGeometry, type Role,
 } from "../../shared/domain";
+import { visitOutcomes } from "../../shared/review";
+import { uploadLimit } from "../../shared/operations";
 
 export const provenance = pgEnum("provenance", ["FORESTIX_TRAIN", "SYNTHETIC", "MOCK", "USER"]);
 export const roleCode = pgEnum("role_code", roleCodes);
@@ -26,6 +28,7 @@ export const labelType = pgEnum("label_type", ["ML_REFERENCE", ...anomalyTypes])
 export const severity = pgEnum("severity", ["LOW", "MEDIUM", "HIGH", "CRITICAL"]);
 export const caseStatus = pgEnum("case_status", ["NEW", "TRIAGED", "IN_INVESTIGATION", "RESOLVED_FALSE_POSITIVE", "RESOLVED_CONFIRMED", "CLOSED"]);
 export const appealStatus = pgEnum("appeal_status", ["OPEN", "IN_REVIEW", "DECIDED", "CLOSED"]);
+export const visitOutcome = pgEnum("visit_outcome", visitOutcomes);
 
 const weight = () => numeric({ precision: 14, scale: 3 });
 
@@ -139,6 +142,30 @@ export const plots = pgTable("plots", {
   index().on(t.farmerId),
   unique().on(t.organizationId, t.code),
   index().on(t.organizationId, t.minLng, t.maxLng, t.minLat, t.maxLat),
+]);
+
+const bytea = customType<{ data: Buffer; driverData: Uint8Array }>({
+  dataType: () => "bytea",
+  fromDriver: (value) => Buffer.from(value),
+});
+
+export const imageryCache = pgTable("imagery_cache", {
+  id: uuid().primaryKey().defaultRandom(),
+  plotId: uuid().notNull().references(() => plots.id, { onDelete: "cascade" }),
+  month: text().notNull(),
+  geometryKey: text().notNull(),
+  sceneId: text().notNull(),
+  capturedAt: text(),
+  cloud: doublePrecision(),
+  png: bytea(),
+  ndvi: bytea(),
+  emptyReason: text().$type<"no_scene" | "cloud" | "no_pixels" | "no_data">(),
+  checkedAt: timestamp({ withTimezone: true }).notNull(),
+  expiresAt: timestamp({ withTimezone: true }).notNull(),
+}, (t) => [
+  unique("imagery_cache_plot_month_geometry_scene_key").on(t.plotId, t.month, t.geometryKey, t.sceneId),
+  index("imagery_cache_month_lookup").on(t.plotId, t.geometryKey, t.month, t.checkedAt),
+  check("imagery_cache_image_size", sql`octet_length(${t.png}) < 1000000 and octet_length(${t.ndvi}) <= 262144`),
 ]);
 
 export const plotVersions = pgTable("plot_versions", {
@@ -375,6 +402,19 @@ export const stockLedger = pgTable("stock_ledger", {
   index().on(t.holderId, t.lotId, t.seasonId),
 ]);
 
+export const ledgerAdjustmentRequests = pgTable("ledger_adjustment_requests", {
+  ...owned(),
+  lotId: uuid().notNull().references(() => lots.id),
+  quantityKg: weight().notNull(),
+  reason: text().notNull(),
+  occurredAt: timestamp({ withTimezone: true }).notNull(),
+  approvedBy: uuid().references(() => users.id),
+  entryId: uuid().references(() => stockLedger.id),
+}, (t) => [
+  index().on(t.organizationId, t.lotId),
+  check("different_ledger_adjustment_approver", sql`${t.approvedBy} <> ${t.createdBy}`),
+]);
+
 export const anomalyCases = pgTable("anomaly_cases", {
   ...owned(),
   code: text().notNull(),
@@ -385,6 +425,9 @@ export const anomalyCases = pgTable("anomaly_cases", {
   plotId: uuid().references(() => plots.id),
   seasonId: uuid().references(() => cropSeasons.id),
   assigneeId: uuid().references(() => users.id),
+  confirmationProposedBy: uuid().references(() => users.id),
+  confirmationReason: text(),
+  confirmedBy: uuid().references(() => users.id),
   relatedEntities: jsonb().notNull(),
   evidence: jsonb().notNull(),
   detectedAt: timestamp({ withTimezone: true }).notNull(),
@@ -398,6 +441,7 @@ export const anomalyCases = pgTable("anomaly_cases", {
   index().on(t.assigneeId),
   unique().on(t.organizationId, t.dedupeKey),
   unique().on(t.organizationId, t.code),
+  check("different_case_confirmer", sql`${t.confirmedBy} <> ${t.confirmationProposedBy}`),
 ]);
 
 export const investigations = pgTable("investigations", {
@@ -411,6 +455,41 @@ export const investigations = pgTable("investigations", {
   index().on(t.createdBy),
   index().on(t.caseId),
   index().on(t.investigatorId),
+]);
+
+export const fieldVisits = pgTable("field_visits", {
+  ...owned(),
+  investigationId: uuid().notNull().references(() => investigations.id),
+  visitedOn: date().notNull(),
+  notes: text().notNull(),
+  outcome: visitOutcome().notNull(),
+  photoType: text(),
+  photo: bytea(),
+}, (t) => [
+  index().on(t.organizationId, t.investigationId),
+  check("field_visit_photo_valid", sql`
+    (${t.photo} is null and ${t.photoType} is null)
+    or (${t.photo} is not null and ${t.photoType} is not null and ${t.photoType} in ('image/jpeg', 'image/png')
+        and octet_length(${t.photo}) between 1 and ${sql.raw(String(uploadLimit))})
+  `),
+]);
+
+export const caseDecisions = pgTable("case_decisions", {
+  ...owned(),
+  caseId: uuid().notNull().unique().references(() => anomalyCases.id),
+  visitId: uuid().references(() => fieldVisits.id),
+  modelResultId: uuid().references(() => mlAnalysisResults.id),
+  outcome: visitOutcome().notNull(),
+  reason: text(),
+  imageryBefore: date(),
+  imageryAfter: date(),
+  eligibilityBefore: eligibility(),
+  confirmedBy: uuid().references(() => users.id),
+  closedAt: timestamp({ withTimezone: true }),
+}, (t) => [
+  index().on(t.organizationId, t.closedAt),
+  check("case_decision_has_evidence", sql`${t.visitId} is not null or nullif(btrim(${t.reason}), '') is not null`),
+  check("case_decision_different_confirmer", sql`${t.confirmedBy} <> ${t.createdBy}`),
 ]);
 
 export const investigationNotes = pgTable("investigation_notes", {

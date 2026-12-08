@@ -3,6 +3,11 @@
   "private": true,
   "version": "0.1.0",
   "workspaces": ["apps/web"],
+  "overrides": {
+    "next": { "postcss": "8.5.34" },
+    "@esbuild-kit/core-utils": { "esbuild": "0.25.12" },
+    "vitest": { "vite": "7.3.8" }
+  },
   "scripts": {
     "dev": "npm run dev -w @woodsense/web",
     "start": "npm run start -w @woodsense/web",
@@ -12,7 +17,8 @@
     "build": "npm run build -w @woodsense/web",
     "db:generate": "npm run db:generate -w @woodsense/web",
     "db:migrate": "npm run db:migrate -w @woodsense/web",
-    "db:seed": "npm run db:seed -w @woodsense/web",
+    "db:reset": "npm run db:reset -w @woodsense/web",
+    "db:seed": "npm run db:seed -w @woodsense/web --",
     "validate": "npm run validate -w @woodsense/web"
   }
 }

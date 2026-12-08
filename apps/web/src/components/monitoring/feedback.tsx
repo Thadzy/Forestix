@@ -9,9 +9,9 @@ export function BusyButton({ busy, children, disabled, ...props }: ComponentProp
   return <Button {...props} disabled={busy || disabled} aria-busy={busy || undefined}>{busy && <LoaderCircle className="animate-spin" aria-hidden="true" />}{children}</Button>;
 }
 
-export function ErrorState({ retry, id, children }: { retry: () => void; id?: string; children: React.ReactNode }) {
+export function ErrorState({ retry, id, children }: { retry?: () => void; id?: string; children: React.ReactNode }) {
   return <div className="empty-state work-error" role="alert"><OctagonAlert aria-hidden="true" /><h2>{children}</h2>
-    {id && <code>{id}</code>}<Button variant="outline" onClick={retry}>ลองใหม่</Button></div>;
+    {id && <code>{id}</code>}{retry && <Button type="button" variant="outline" onClick={retry}>ลองใหม่</Button>}</div>;
 }
 
 export type Notice = { text: string; error?: boolean };

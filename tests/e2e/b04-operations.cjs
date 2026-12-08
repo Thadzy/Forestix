@@ -358,42 +358,29 @@ async function run() {
       { filename: "large.csv", csv: "x".repeat(4_000_001), mode: "preview" })).status(), 413);
     console.log("P9 all entity tabs, add farmer, remapped headers, row errors, GeoJSON, append-only Forestix JSON/ZIP and CSV/SVG; 4 MB enforced");
 
-    for (const role of ["viewer", "reviewer", "factory", "collector", "aggregator", "compliance-officer"]) {
+    for (const account of ["officer1", "officer2", "monitor"]) {
       const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
       const tab = await context.newPage();
       diagnostics(tab, errors);
-      await signIn(tab, role);
+      await signIn(tab, account);
+      const canWrite = account !== "monitor";
       await open(tab, query("/transactions", { season: seasonCode }));
-      const canWrite = !["viewer", "reviewer"].includes(role);
       await expect(button(tab, "สร้างธุรกรรม")).toHaveCount(canWrite ? 1 : 0);
+      await expect(link(tab, "Export CSV")).toHaveCount(1);
       if (!canWrite) assert.equal((await mutate(tab, "POST", "/api/transactions", {})).status(), 403);
-      if (role === "factory") {
-        await button(tab, "สร้างธุรกรรม").click();
-        assert.deepEqual(await dialog(tab).locator('select[name="type"] option').evaluateAll((opts) => opts.map((o) => o.value)), ["INTAKE"]);
-        assert.equal((await mutate(tab, "POST", "/api/transactions", {
-          type: "PURCHASE", seasonId: season.id, supplierId, sourcePlotId: plot.id, occurredAt: date(season.startsOn), weightKg: 1,
-        })).status(), 403);
-      }
-      if (["collector", "aggregator"].includes(role)) {
-        const listed = await get(tab, query("/api/transactions", scoped));
-        assert(listed.total < 400);
-        const visible = new Set((await get(tab, "/api/domain-options?limit=500")).suppliers.map((r) => r.id));
-        assert(listed.items.every((r) => visible.has(r.supplierId)));
-        const foreign = (await get(page, query("/api/transactions", scoped))).items.find((r) => !visible.has(r.supplierId));
-        assert(foreign);
-        assert.equal((await tab.request.get(base + "/api/transactions/" + foreign.id)).status(), 404);
-      }
+      const listed = await get(tab, query("/api/transactions", scoped));
+      assert(listed.items.some((r) => r.supplierId !== supplierId));
       await open(tab, query("/anomalies", { season: seasonCode }));
-      const canReview = ["reviewer", "compliance-officer"].includes(role);
-      await expect(button(tab, "รันการตรวจจับ")).toHaveCount(canReview ? 1 : 0);
-      if (!canReview) assert.equal((await mutate(tab, "PATCH", "/api/anomalies/" + caseId, {})).status(), 403);
+      await expect(button(tab, "รันการตรวจจับ")).toHaveCount(canWrite ? 1 : 0);
+      if (!canWrite) assert.equal((await mutate(tab, "PATCH", "/api/anomalies/" + caseId, {})).status(), 403);
       await open(tab, query("/data", { season: seasonCode }));
-      await expect(button(tab, "นำเข้าผล Forestix")).toHaveCount(role === "compliance-officer" ? 1 : 0);
-      if (role !== "compliance-officer") assert.equal((await mutate(tab, "POST", "/api/data/farmers", {})).status(), 403);
+      await expect(button(tab, "นำเข้าผล Forestix")).toHaveCount(canWrite ? 1 : 0);
+      if (!canWrite) assert.equal((await mutate(tab, "POST", "/api/data/farmers", {})).status(), 403);
+      assert.equal((await tab.goto(base + "/settings")).status(), 403);
       await context.close();
     }
     assert.deepEqual(errors, [], "browser uncaught errors, app 5xx, hydration and CSP");
-    console.log("RBAC all seven demo roles; UI controls, scoped reads and server write denials");
+    console.log("RBAC all three roles and four demo accounts; UI controls, org reads and server write denials");
     console.log("PASS B-04 browser verification");
   } catch (error) {
     if (page) console.error("Failed on", page.url());

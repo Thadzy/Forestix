@@ -44,10 +44,10 @@ export const forestixColumns = ["plot_id", "district", "area_rai", "pure_pixels"
   "model_status", "max_yield_quota_kg", "evidence_svg"] as const;
 
 export type ImportRow = {
-  row: number; status?: string; code?: string; label?: string; district?: string; error?: string;
+  row: number; status?: string; code?: string; label?: string; district?: string; error?: string; warning?: string;
   warnings?: { code: string; message: string; kg?: number }[];
 };
 export type ImportSummary = {
   total: number; valid: number; invalid: number; skipped?: number; warned?: number; inserted?: number; jobId?: string;
-  preview?: ImportRow[]; errors: ImportRow[];
+  preview?: ImportRow[]; errors: ImportRow[]; outsideNan?: number;
 };

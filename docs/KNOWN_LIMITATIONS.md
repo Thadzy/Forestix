@@ -59,21 +59,6 @@ WoodSense is an early-stage prototype integrating offline ML training outputs fr
   - **What:** GeoJSON, CSV and attachment uploads are capped at 4 MB (HTTP `413` above it) because of the Vercel Hobby request body limit.
   - **Impact:** Larger imports must be split into several files.
 
-## 7. Open QA Items
-- **`QA-10` / `QA-12` (S3 — carried to B-06):**
-  - **What:** Topbar user display name is still truncated with an ellipsis (`"ผู้ดูแลระบบ…"`) at `1440px` width in the map view.
-  - **Impact:** Logged-in user identity is partially obscured in the header on desktop viewports.
-- **`QA-13` (S3 — carried to B-06):**
-  - **What:** Transactions table wraps `Txn ID` (e.g., `"TXN-SYN-"` / `"1000"`) and `Ext. Ref` across lines instead of enforcing `nowrap` and minimum column widths.
-  - **Impact:** Transaction identifiers are harder to scan and compare in dense tables.
-- **`QA-14` (S2 — carried to B-06):**
-  - **What:** Several seeded factory-intake rows (`TXN-SYN-1000`, `0999`, `0997`) show unrealistic `1 kg` weights because `missingTrace` intakes on already-overdrawn lots compute `Math.max(1, floor(available * 0.12))` from a negative balance.
-  - **Impact:** Demo intake tables display implausible `1 kg` intake weights until seed allocation is fixed in B-06.
-- **`QA-15` (S3 — carried to B-06):**
-  - **What:** Traceability graph default fit-to-view shrinks node labels to unreadable size (`≈ 6 px`) when a lot has many contributing origin plots.
-  - **Impact:** Users must manually zoom or collapse/paginate origins to read node IDs and attribution details.
-- **`QA-16` (S3 — carried to B-06):**
-  - **What:** Anomaly table overflows horizontally at `1440px` (clipping the last column), wraps the `"EXPERIMENTAL"` pill badge internally, and truncates reason codes without a tooltip.
-  - **Impact:** Case/investigation links and full reason codes are clipped on desktop screens.
+## 7. A-03 QA follow-up
 
-_Open QA list as of 2026-12-07; updated at release (B-06)._
+A-03 updated the demo header, desktop transaction columns, seeded intake weights, Traceability graph defaults, Anomaly table, pending quotas, seed-version checks and outside-Nan registration. The original symptoms and final verification are recorded in the project QA files. [QA history](../.agents/QA_REPORT.md) · [A-03 report](../.agents/CODEX_A_REPORT.md)

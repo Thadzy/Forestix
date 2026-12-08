@@ -1,4 +1,3 @@
-import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import { EmptyState } from "@/components/empty-state";
 import { OverviewActions } from "@/components/monitoring/overview-actions";
@@ -43,24 +42,24 @@ export default async function Overview({ searchParams }: { searchParams: Promise
   const pending = data.quotas.filter((row) => row.eligibility === "PENDING_REVIEW").length;
   const now = Date.now();
   return <div className="overview">
-    <PageHeading title={<>ภาพรวม{season && <> · ฤดูกาล <span>{season.name}</span></>}</>} description="ติดตามแปลงรับซื้อ ความเสี่ยง และรายการที่ต้องตรวจสอบ">
+    <PageHeading title={<>ภาพรวม{season && <> · ฤดูกาล <span>{season.name}</span></>}</>}>
       <OverviewActions canRun={actor.roles.some((role) => analysisRoles.some((allowed) => allowed === role))} seasonId={season?.id} season={season?.code} />
     </PageHeading>
     <KpiStrip items={[
+      { label: "รอตรวจ", value: count(data.review), unit: "รายการ", href: href("/review", { filter: "open" }), emphasis: true },
+      { label: "Anomaly", value: count(data.anomalies), unit: "รายการ", href: href("/anomalies"), emphasis: true },
       { label: "แปลงทั้งหมด", value: count(data.plots.length), unit: "แปลง", href: href("/plots") },
       ...Object.entries(statuses.model).map(([status, [label]]) => ({
         label, kind: "model" as const, status, value: count(modelCounts.get(status) ?? 0), unit: "แปลง", href: href("/plots", { model_status: status }),
       })),
       { label: "รับซื้อสุทธิ", value: season ? tonnes(data.receivedKg) : "—", unit: "t", href: href("/transactions", { type: "PURCHASE" }) },
       { label: "เกินโควตา", value: season ? tonnes(over) : "—", unit: "t", href: href("/quota", { filter: "over" }) },
-      { label: "Anomaly", value: count(data.anomalies), unit: "รายการ", href: href("/anomalies") },
-      { label: "รอตรวจ", value: count(data.review), unit: "รายการ", href: href("/review", { filter: "open" }) },
       { label: "รอยืนยันสิทธิ์", value: season ? count(pending) : "—", unit: "แปลง", href: href("/quota", { eligibility: "PENDING_REVIEW" }) },
     ]} />
     <div className="overview-grid">
       <OverviewMap plots={data.plots} season={season?.code} />
       <section className="work-panel priority-panel">
-        <SectionHeader title="เคสที่ควรตรวจสอบก่อน"><Link className="work-link" href={href("/anomalies", { filter: "open" })}>ดูทั้งหมด <ArrowRight size={14} /></Link></SectionHeader>
+        <SectionHeader title="เคสที่ควรตรวจสอบก่อน"><Link className="work-link" href={href("/anomalies", { filter: "open" })}>ดูทั้งหมด</Link></SectionHeader>
         {data.priority.length ? <div className="inline-table"><table className="priority-table">
           <thead><tr><th>ความรุนแรง</th><th>เคส / แปลง</th><th>เหตุผล</th><th>อายุเคส</th></tr></thead>
           <tbody>{data.priority.map((row) => {
@@ -83,7 +82,7 @@ export default async function Overview({ searchParams }: { searchParams: Promise
       </section>
       <RiskChart rows={[...districtMap.values()].sort((a, b) => a.district.localeCompare(b.district))} />
       <section className="work-panel activity-panel">
-        <SectionHeader title="กิจกรรมล่าสุด"><Link className="work-link" href={href("/reports")}>รายงาน &amp; Audit <ArrowRight size={14} /></Link></SectionHeader>
+        <SectionHeader title="กิจกรรมล่าสุด"><Link className="work-link" href={href("/reports")}>รายงาน &amp; Audit</Link></SectionHeader>
         {data.activity.length ? <ul className="activity-list">{data.activity.map((row) => <li key={row.id}>
           <div><span>{auditLabels[row.action] ?? row.action}</span>
             <small>{row.actorId ? data.names[row.actorId] ?? "บัญชีในองค์กร" : "ระบบ"}</small></div>

@@ -192,7 +192,7 @@ RIGHT 5/12: Investigation panel
    Steps (stepper, not cards): 1 คัดกรอง → 2 ขอข้อมูล/ลงพื้นที่ → 3 สรุปผล → 4 ปิดเคส
    Notes thread (markdown-lite, author, time) + attachments (pdf/jpg/png ≤5 MB)
    Actions: [ขอข้อมูลเพิ่ม] [ส่งลงพื้นที่] (form: date, officer, findings, GPS optional, photos)
-   Decision form: ผลตัดสิน ◉ ผ่าน (VERIFIED_OK) ○ ไม่ผ่าน (NOT_ELIGIBLE) ○ ข้อมูลไม่พอ ; eligibility effect preview; reason (required, ≥20 chars); evidence refs (≥1 required); [บันทึกผลตัดสิน] → ConfirmDialog → (if policy two-person) status DECIDED awaiting approver; approver (COMPLIANCE_OFFICER/ADMIN, ≠ decider) [อนุมัติ]/[ส่งกลับ]
+   Decision form: ผลตัดสิน ◉ ผ่าน (VERIFIED_OK) ○ ไม่ผ่าน (NOT_ELIGIBLE) ○ ข้อมูลไม่พอ ; eligibility effect preview; reason (required, ≥20 chars); evidence refs (≥1 required); [บันทึกผลตัดสิน] → ConfirmDialog → DECIDED awaiting a different OFFICER or ADMIN for decisions changing eligibility or confirming encroachment [อนุมัติ]/[ส่งกลับ]
    Appeal: on decided/closed cases → [ยื่นอุทธรณ์] (reason, attachments) → APPEALED → re-review by different reviewer
    Close: requires decision approved; writes audit; "feedback to model" checkbox stores label for future training export (CSV).
 ```
@@ -245,20 +245,18 @@ Touch targets ≥ 40 px on <1024.
 - Confirmation dialogs (title = action, body = consequence, primary button verb = action, destructive red only for destructive): ลบ/ยกเลิกธุรกรรม, บันทึกผลตัดสิน, อนุมัติ, เปลี่ยนนโยบาย, รีเซ็ตข้อมูลสาธิต (type "RESET" to confirm), เปลี่ยนโหมด ML.
 
 ## 9. Roles & permissions (server-enforced)
-| capability | ADMIN | COMPLIANCE_OFFICER | REVIEWER | FACTORY | AGGREGATOR | COLLECTOR | VIEWER |
-|---|---|---|---|---|---|---|---|
-| view all pages (org) | ✓ | ✓ | ✓ | ✓ (no settings) | own network | own supplier | ✓ read |
-| create/edit plots, draw, upload GeoJSON | ✓ | ✓ | – | – | – | ✓ own farmers | – |
-| run ML analysis / detection | ✓ | ✓ | ✓ | – | – | – | – |
-| create/import transactions | ✓ | ✓ | – | ✓ intake | ✓ own | ✓ own | – |
-| cancel/return/adjust txn | ✓ | ✓ | – | ✓ own | ✓ own | ✓ own | – |
-| assign cases | ✓ | ✓ | – | – | – | – | – |
-| investigate, notes, request info | ✓ | ✓ | ✓ | – | – | – | – |
-| record decision | ✓ | ✓ | ✓ | – | – | – | – |
-| approve decision | ✓ | ✓ (≠ decider) | – | – | – | – | – |
-| file appeal | ✓ | ✓ | – | – | ✓ | ✓ | – |
-| reports/export | ✓ | ✓ | ✓ | ✓ | own | own | ✓ |
-| settings/policies/users | ✓ | read policies | – | – | – | – | – |
+| Capability | ADMIN · ผู้ดูแลระบบ | OFFICER · เจ้าหน้าที่ตรวจสอบ | MONITOR · ผู้ติดตาม |
+|---|---|---|---|
+| Read business pages within the organization and export CSV | ✓ | ✓ | ✓ |
+| Draw, register, edit and import plots | ✓ | ✓ | — |
+| Run ML analysis and detection | ✓ | ✓ | — |
+| Enter or import data, transactions and intakes, and review corrections | ✓ | ✓ | — |
+| Investigate and record decisions | ✓ | ✓ | — |
+| Confirm encroachment, eligibility decisions or pending adjustments | Different account from proposer | Different account from proposer | — |
+| Settings, users and policies | ✓ | — | — |
+| Run validation | ✓ | — | — |
+
+Suppliers participate as business records. The full eligibility and settings workflows follow in B-05.
 
 ## 10. Key user flows (acceptance-tested in e2e)
 F1 Import→verify: Data → นำเข้า GeoJSON → preview → import → plots appear on map → select → วิเคราะห์ (OFFLINE) → job COMPLETED → model status + evidence visible.

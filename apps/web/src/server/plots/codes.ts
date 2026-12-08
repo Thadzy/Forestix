@@ -16,8 +16,9 @@ const districts: Readonly<Record<string, string>> = {
   "chaloem phra kiat": "CPK", "เฉลิมพระเกียรติ": "CPK",
 };
 
-export const publicPlotCode = /^NAN-[A-Z]{2,3}-[0-9]{4}$/;
-export function districtPrefix(district: string) {
+export const publicPlotCode = /^(?:NAN-[A-Z]{2,3}|PLT)-[0-9]{4}$/;
+export function districtPrefix(district: string, outsideNan = false) {
+  if (outsideNan) return "PLT-";
   const name = district.trim().toLowerCase().replace(/^อำเภอ/, "").trim();
   return "NAN-" + (Object.hasOwn(districts, name) ? districts[name] : "UNK") + "-";
 }
@@ -29,8 +30,8 @@ export function plotCodeAllocator(existing: Iterable<string>) {
     const prefix = code.slice(0, -4);
     next.set(prefix, Math.max(next.get(prefix) ?? 1, Number(code.slice(-4)) + 1));
   }
-  return (district: string) => {
-    const prefix = districtPrefix(district);
+  return (district: string, outsideNan = false) => {
+    const prefix = districtPrefix(district, outsideNan);
     const index = next.get(prefix) ?? 1;
     if (index > 9999) return null;
     next.set(prefix, index + 1);

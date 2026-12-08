@@ -54,7 +54,8 @@ export function PlotsTable({ rows, count, page, pages, districts, params, canAna
     column.accessor("finalVerifiedStatus", { cell: ({ getValue }) => <StatusChip kind="final" value={getValue()} /> }),
     column.accessor("eligibility", { cell: ({ getValue }) => <StatusChip kind="eligibility" value={getValue()} /> }),
     column.accessor("risk", { cell: ({ getValue, row }) =>
-      <StatusChip kind="risk" value={getValue()} tooltip={row.original.riskTooltip} /> }),
+      <div><StatusChip kind="risk" value={getValue()} tooltip={row.original.riskTooltip} />
+        {row.original.riskTooltip && <small className="muted block">{row.original.riskTooltip}</small>}</div> }),
     column.accessor("quota", { cell: ({ getValue }) => <QuotaBar value={getValue()} compact /> }),
     column.accessor("last", { cell: ({ getValue }) => <time className="mono">{dateTime(getValue())}</time> }),
     column.accessor("provenance", { cell: ({ getValue }) => <ProvenanceBadge value={getValue()} /> }),

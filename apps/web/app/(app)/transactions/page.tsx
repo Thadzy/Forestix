@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { Transactions } from "@/components/operations/transactions";
 import { pageUser } from "@/server/auth/request";
-import { settingsRoles } from "@/server/auth/access";
+import { operatorRoles } from "@/server/auth/access";
 import { database } from "@/server/db/client";
 import { detectionRoles, transactionWriters } from "@/server/domain/context";
 import { activeSeason } from "@/server/domain/season";
@@ -30,5 +30,5 @@ export default async function TransactionPage({ searchParams }: { searchParams: 
   return <Transactions result={result} filters={filters} season={season?.code} options={options} selected={selected}
     missing={!!search.txn && !selected} canWrite={actor.roles.some((r) => transactionWriters.some((role) => role === r))}
     canReview={actor.roles.some((r) => detectionRoles.some((role) => role === r))}
-    canApprove={actor.roles.some((r) => settingsRoles.some((role) => role === r))} />;
+    canApprove={actor.roles.some((r) => operatorRoles.some((role) => role === r))} />;
 }

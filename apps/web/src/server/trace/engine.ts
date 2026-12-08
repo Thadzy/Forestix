@@ -1,11 +1,12 @@
 import { grams, kg } from "../domain/context";
 import { indexById, posted, type Commerce, type TxnRow } from "../domain/data";
 import { groupBy } from "../ledger/balance";
+import { compareTransactionCodes } from "../transactions/codes";
 
 type Blend = Map<string | null, number>;
 export type LinkedTransfer = Commerce["edges"][number] & { txn?: TxnRow };
 export const txnOrder = (a: TxnRow, b: TxnRow) => +a.occurredAt - +b.occurredAt
-  || +a.createdAt - +b.createdAt || a.code.localeCompare(b.code) || a.id.localeCompare(b.id);
+  || +a.createdAt - +b.createdAt || compareTransactionCodes(a.code, b.code) || a.id.localeCompare(b.id);
 
 export function linkedTransfers(data: Commerce): LinkedTransfer[] {
   const txns = indexById(data.transactions);

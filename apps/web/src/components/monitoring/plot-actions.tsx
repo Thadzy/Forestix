@@ -78,14 +78,16 @@ export function AnalysisAction({ id, enabled, initialJob, cutoffDate, onComplete
   </div>;
 }
 
-export function ReviewAction({ ids, seasonId, onComplete, label = "ส่งตรวจ" }: {
-  ids: string[]; seasonId?: string; onComplete?: () => void; label?: string;
+export function ReviewAction({ ids, seasonId, onComplete, label = "ส่งตรวจ", initialReason, link, imagery }: {
+  ids: string[]; seasonId?: string; onComplete?: () => void; label?: string; initialReason?: string; link?: boolean;
+  imagery?: { beforeId: string; afterId: string };
 }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   return <>
-    <Button variant="outline" onClick={() => setOpen(true)} disabled={!ids.length}><ClipboardCheck />{label}</Button>
+    {link ? <button type="button" className="work-link sentinel-review" onClick={() => setOpen(true)} disabled={!ids.length}>{label}</button>
+      : <Button variant="outline" onClick={() => setOpen(true)} disabled={!ids.length}><ClipboardCheck />{label}</Button>}
     <Dialog open={open} onOpenChange={(next) => { if (!busy) setOpen(next); }}><DialogContent>
       <DialogTitle>ส่งเข้าคิวตรวจ</DialogTitle>
       <DialogDescription>เพิ่มคำขอตรวจสำหรับ {quantity(ids.length, 0)} แปลง แปลงที่อยู่ในคิวแล้วจะใช้รายการเดิม</DialogDescription>
@@ -94,14 +96,14 @@ export function ReviewAction({ ids, seasonId, onComplete, label = "ส่งต�
         setBusy(true);
         const reason = new FormData(event.currentTarget).get("reason");
         try {
-          const result = await api<{ created: number; existing: number }>("/api/plots/review", json("POST", { plotIds: ids, seasonId, reason }));
+          const result = await api<{ created: number; existing: number }>("/api/plots/review", json("POST", { plotIds: ids, seasonId, reason, imagery }));
           setNotice({ text: `ส่งตรวจ ${result.created} แปลง · อยู่ในคิวแล้ว ${result.existing} แปลง` });
           setOpen(false);
           onComplete?.();
         } catch (error) { setNotice({ text: message(error), error: true }); }
         finally { setBusy(false); }
       }}>
-        <label>เหตุผล<textarea className="field" name="reason" required minLength={3} maxLength={1000} rows={3} /></label>
+        <label>เหตุผล<textarea className="field" name="reason" defaultValue={initialReason} required minLength={3} maxLength={1000} rows={3} /></label>
         <BusyButton busy={busy} type="submit">ส่งเข้าคิวตรวจ</BusyButton>
       </form>
     </DialogContent></Dialog>

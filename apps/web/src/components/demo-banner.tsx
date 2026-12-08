@@ -7,7 +7,7 @@ export function DemoBanner() {
   return (
     <div className="demo-banner">
       <Info aria-hidden="true" />
-      <span>ข้อมูลสาธิต — แปลงจาก Forestix train set + ข้อมูลจำลอง ไม่ใช่ข้อมูลธุรกิจจริง</span>
+      <span>ข้อมูลสาธิต: แปลงจาก Forestix train set และข้อมูลจำลอง ไม่ใช่ข้อมูลธุรกิจจริง</span>
       <Dialog>
         <DialogTrigger className="demo-link">รายละเอียด</DialogTrigger>
         <DialogContent>

@@ -11,8 +11,13 @@
 - 2026-12-06 Claude: B-02b verified (validate reproduced, no label leakage) + merged. B-03 dispatched.
 - 2026-12-06 21:15 Claude: B-03 partial (B quota exhausted). Visual review done → QA-06..10. B-03b scheduled after 00:50 reset.
 - 2026-12-06 ~22:05 Claude: B-03b (Codex A, D-018) partial — A quota exhausted. Reviewed; D-019 added. B-03c queued for Codex B after reset.
-- 2026-12-07 Claude: B-03 verified + merged; Neon woodsense-db (Singapore) provisioned by Firm; vercel CLI logged in as <vercel-account>; repo location pending Firm. B-04 dispatched.
+- 2026-12-07 Claude: B-03 verified + merged; Neon woodsense-db (Singapore) provisioned by Firm; vercel CLI logged in as [redacted]; repo location pending Firm. B-04 dispatched.
 - 2026-12-07 Codex B: B-04 implemented and verified on b-04-ops-ui. Chromium passed F3/F4/F7, all seven demo roles and both viewports. Both validation seeds passed, with 112 TP, 0 FP and 0 FN each. Typecheck, lint, 43 tests and build passed. See CODEX_B_REPORT.md.
 - 2026-12-07 20:20 Claude: B-04 verified (tests 43/43, validate 112/0/0 both seeds, visual OK) + merged; polish QA-13..16 → B-06. B-05 waits for B quota reset (18% < 30%, reset 00:08).
 - 2026-12-07 21:00 Claude: Gemini (aiorch) drafted docs/PRODUCT_REQUIREMENTS, DESIGN_SYSTEM, KNOWN_LIMITATIONS and found QA-14 root cause; Claude verified facts against .agents + code, fixed upload limit (4 MB), consent, hosting, QA items.
 - 2026-12-07 21:35 Claude: team status page published (claude.ai artifact fadb91cb-a930-4136-b915-486a2c19b925, private to Firm; source _codex_out/team-status/). QA-17 logged.
+- 2026-12-08 01:10–03:30 Claude: G-A03 browser pass PASS, merged A-03 (e4a125b); QA-20 dark trace canvas fixed; unslop UI pass + KPI emphasis applied (Firm approved); R-1 gate PASS on 310d6f1.
+- 2026-12-08 03:49 Codex A: A-02 deployed MVP → https://woodsense.vercel.app (Neon migrated + seeded; neon_auth untouched). Claude accepted with follow-ups (cron GET 405, health version, npm audit) → B-06.
+- 2026-12-08 03:55 Claude: team status page updated (MVP online); Forestix woodsense-web snapshot refreshed (c4b36cd + redaction 93a357d). B-07 Sentinel-2 dispatched to Codex A (worktree ../WoodSense-b07, branch b-07-sentinel).
+- 2026-12-08 04:20 Claude: G-B07 PASS, merged Sentinel-2 before/after (c50461c). 04:35: B-06a (Codex A, WIP at quota end) verified + merged (80ebba9): cron GET, health version, synthetic phones, CSV codes, Thai district, audit 0. Next: B-05 (Codex B after 07:21); deploy #2 needs Firm approval (D-013 covered 310d6f1 only).
+- 2026-12-09 01:45 Claude: G-B05 PASS, merged B-05 (7133745): /review queue, field visit + two-person close, FP/FN CSV, /reports audit + season summary, /settings versioned policy, alerts. Local DB migrated (0007). Deploy #3 needs Firm approval; check Hobby 12-function limit first.

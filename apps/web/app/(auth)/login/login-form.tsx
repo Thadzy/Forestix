@@ -3,7 +3,7 @@
 import { useActionState, useRef, useState } from "react";
 import { ArrowUpRight, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { demoAccounts } from "@/shared/domain";
+import { demoAccounts, demoEmail, roleLabels } from "@/shared/domain";
 import { login } from "./actions";
 
 export function LoginForm({ demoPassword }: { demoPassword?: string }) {
@@ -32,9 +32,11 @@ export function LoginForm({ demoPassword }: { demoPassword?: string }) {
           <table>
             <thead><tr><th scope="col">บทบาท</th><th scope="col">อีเมล</th></tr></thead>
             <tbody>
-              {demoAccounts.map(({ role, email }) => (
-                <tr key={role}>
-                  <td>{role}</td>
+              {demoAccounts.map(({ role, account }) => {
+                const email = demoEmail(account);
+                return (
+                <tr key={email}>
+                  <td>{roleLabels[role]}</td>
                   <td>
                     <button className="account-link" type="button" onClick={() => {
                       setEmail(email);
@@ -47,7 +49,8 @@ export function LoginForm({ demoPassword }: { demoPassword?: string }) {
                     </button>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>

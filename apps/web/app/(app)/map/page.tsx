@@ -19,13 +19,13 @@ export default async function MapPage({ searchParams }: { searchParams: Promise<
     allRows((limit, offset) => listPlots(db, actor, { seasonId: season?.id, limit, offset })),
     canEdit ? domainOptions(db, actor, { limit: 500 }) : undefined,
   ]);
-  const farms = options?.farmers ?? [];
-  const farmers = actor.roles.includes("ADMIN") || actor.roles.includes("COMPLIANCE_OFFICER")
-    ? farms : farms.filter((row) => row.supplierId && row.supplierId === actor.supplierId);
   const optionFields = ({ id, code, name }: { id: string; code: string; name: string }) => ({ id, code, name });
   const plots = rows.map(mapPlot);
   const query = new URLSearchParams(Object.entries(search).flatMap(([key, value]) => typeof value === "string" ? [[key, value]] : []));
-  return <MonitorMap plots={plots} intersections={overlapLayer(plots)} initialQuery={query.toString()}
-    farmers={farmers.map(optionFields)} seasons={(options?.seasons ?? []).map(optionFields)} seasonCode={season?.code}
-    seasonId={season?.id} canSearchReference={canReadForestixRef(actor)} canEdit={canEdit} canAnalyze={actor.roles.some((role) => analysisRoles.some((allowed) => allowed === role))} />;
+  return <>
+    <h1 className="sr-only">แผนที่ติดตาม</h1>
+    <MonitorMap plots={plots} intersections={overlapLayer(plots)} initialQuery={query.toString()}
+      farmers={(options?.farmers ?? []).map(optionFields)} seasons={(options?.seasons ?? []).map(optionFields)} seasonCode={season?.code}
+      seasonId={season?.id} canSearchReference={canReadForestixRef(actor)} canEdit={canEdit} canAnalyze={actor.roles.some((role) => analysisRoles.some((allowed) => allowed === role))} />
+  </>;
 }

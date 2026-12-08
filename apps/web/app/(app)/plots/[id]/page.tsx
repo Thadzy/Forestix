@@ -1,10 +1,12 @@
-import { ArrowLeft, ArrowRight, Info, ScanLine, TriangleAlert } from "lucide-react";
+import { ArrowLeft, Info, ScanLine, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { z } from "zod";
 import { EmptyState } from "@/components/empty-state";
 import { ProvenanceBadge } from "@/components/provenance-badge";
+import { SyntheticContact } from "@/components/synthetic-contact";
 import { DetailActions, PlotMore, PlotOverviewMap, PlotTabs, type DetailTab } from "@/components/monitoring/plot-detail-interactions";
+import { PlotRisk } from "@/components/monitoring/plot-risk";
 import { KeyValues, PageHeading, QuotaBar, SectionHeader, StatusChip } from "@/components/monitoring/ui";
 import { analysisRoles } from "@/server/auth/access";
 import { pageUser } from "@/server/auth/request";
@@ -12,7 +14,7 @@ import { database } from "@/server/db/client";
 import { activeSeason } from "@/server/domain/season";
 import { RequestError } from "@/server/http";
 import { detailedPlot, mapPlot } from "@/server/plots/monitoring";
-import { dateTime, districtLabel, percent, quantity, url } from "@/shared/monitoring";
+import { dateTime, districtLabel, outsideNanWarning, percent, quantity, url } from "@/shared/monitoring";
 
 type Detail = Awaited<ReturnType<typeof detailedPlot>>;
 const modelClasses: Record<string, string> = { FOREST: "ป่า", NON_FOREST: "พื้นที่ไม่ใช่ป่า", UNKNOWN: "จำแนกไม่ได้" };
@@ -58,8 +60,8 @@ function QuotaBlock({ quota, season }: { quota?: Detail["quota"]; season?: strin
         ["ยอดขายสะสม", <code key="sales">{kg(quota.salesKg)}</code>], ["คืน / ยกเลิก", <code key="returns">{kg(quota.returnsKg)}</code>],
         ["ยอดขายสุทธิ", <code key="net">{kg(quota.consumedKg)}</code>], ["คงเหลือ", <code key="balance">{kg(quota.remainingKg)}</code>],
       ]} />
-      <QuotaBar value={quota.utilizationPct} />
-      {quota.eligibilityLabel && <p className="work-warning"><Info size={16} />{quota.eligibilityLabel}{quota.provisionalSales && " · มียอดขายระหว่างรอยืนยัน"}</p>}
+      <div>อัตราขายต่อเพดาน %<QuotaBar value={quota.salesToCapPct} /></div>
+      {quota.eligibilityLabel && <StatusChip kind="eligibility" value="PENDING_REVIEW" />}
       {quota.overQuota && <p className="work-warning"><TriangleAlert size={16} />ยอดขายสุทธิเกินเพดานผลผลิต {kg(quota.consumedKg - quota.capKg)}</p>}
     </> : <EmptyState title="ยังไม่มีโควตาสำหรับฤดูกาลนี้" />}
   </section>;
@@ -115,10 +117,11 @@ export default async function PlotPage({ params, searchParams }: {
   const registration = data.history.find((row) => row.version === 1)?.attributes as { name?: string; seasonId?: string } | undefined;
   return <div className="plot-detail">
     <Link href={href("/plots")} className="breadcrumb work-link"><ArrowLeft size={16} />กลับไปทะเบียนแปลง</Link>
-    <PageHeading title={<span className="mono">{plot.code}</span>} description={registration?.name || "ข้อมูลแปลง หลักฐานดาวเทียม และประวัติการตรวจสอบ"}>
+    <PageHeading title={<span className="mono">{plot.code}</span>} description={registration?.name}>
       <DetailActions id={id} seasonId={season?.id} initialJob={data.job} cutoffDate={data.cutoffDate} enabled={analysis} short={!plot.modelStatus} />
       <PlotMore href={href("/map", { plot: plot.code })} code={plot.code} geometry={plot.geometry} />
     </PageHeading>
+    {data.outsideNan && <p className="work-warning"><TriangleAlert size={16} />{outsideNanWarning}</p>}
     <div className="detail-status">
       <div className="status-group">
         <StatusChip kind="model" value={plot.modelStatus} prefix="Model" /><StatusChip kind="final" value={plot.finalVerifiedStatus} prefix="Final" />
@@ -132,21 +135,20 @@ export default async function PlotPage({ params, searchParams }: {
           overlaps={data.overlaps.map((hit) => ({ ...hit, a: id, b: hit.plotId, codeA: plot.code, codeB: hit.plotCode }))}
           href={href("/map", { plot: plot.code })} /></section>
         <PlotTabs key={data.models[0]?.id ?? id} tab={tab} geometry={plot.geometry} evidenceId={data.models[0]?.evidenceId}
-          history={<History data={data} />} code={plot.code} />
+          history={<History data={data} />} code={plot.code} id={id} seasonId={season?.id} canRefresh={analysis} />
         <section className="work-panel detail-block">
-          <SectionHeader title="ธุรกรรมล่าสุด"><Link className="work-link" href={href("/transactions", { plotId: id })}>ดูทั้งหมด <ArrowRight size={14} /></Link></SectionHeader>
+          <SectionHeader title="ธุรกรรมล่าสุด"><Link className="work-link" href={href("/transactions", { plotId: id })}>ดูทั้งหมด</Link></SectionHeader>
           {data.transactions.total ? <div className="inline-table"><table><thead><tr><th>รายการ</th><th>วันที่</th><th className="numeric">น้ำหนัก (kg)</th><th>สถานะ</th></tr></thead>
             <tbody>{data.transactions.items.map((row) => <tr key={row.id}><td><Link className="work-link mono" href={href("/transactions", { txn: row.id })}>{row.code}</Link></td>
               <td className="mono">{dateTime(row.occurredAt)}</td><td className="numeric mono">{quantity(row.weightKg)}</td>
               <td><StatusChip kind="txn" value={row.effectiveStatus} /></td></tr>)}</tbody></table></div> : <p className="muted">ยังไม่มีธุรกรรมของแปลงในฤดูกาลนี้</p>}
         </section>
         <section className="work-panel detail-block">
-          <SectionHeader title="Anomaly และการตรวจสอบ"><Link className="work-link" href={href("/anomalies", { plotId: id })}>ดูทั้งหมด <ArrowRight size={14} /></Link></SectionHeader>
+          <SectionHeader title="Anomaly และการตรวจสอบ"><Link className="work-link" href={href("/anomalies", { plotId: id })}>ดูทั้งหมด</Link></SectionHeader>
           {data.cases.total || data.review.total ? <ul className="linked-cases">
             {[...data.cases.items, ...data.review.items].map((row) => <li key={row.id}>
-              <div><Link className="work-link mono" title={row.code} href={href(row.type === "MODEL_REVIEW_REQUIRED" ? "/review" : "/anomalies", { case: row.id })}>{row.code.slice(0, 13)}</Link>
+              <div><Link className="work-link mono" title={row.code} href={href("/review/" + row.id)}>{row.code.slice(0, 13)}</Link>
                 <StatusChip kind="case" value={row.status} /></div><p>{row.explanationTh}</p>
-              {row.investigationId && <Link className="work-link" href={href("/review", { case: row.id, investigation: row.investigationId })}>เปิดการตรวจสอบ</Link>}
             </li>)}
           </ul> : <p className="muted">ยังไม่มีเคสที่เชื่อมกับแปลงนี้</p>}
         </section>
@@ -157,7 +159,8 @@ export default async function PlotPage({ params, searchParams }: {
           <KeyValues rows={[
             ["Plot ID", <code key="id">{plot.code}</code>],
             ["เกษตรกร", plot.farmer ? <Link className="work-link" key="farmer" href={href("/data", { farmer: plot.farmer.id })}>{plot.farmer.name} <code>{plot.farmer.code}</code></Link> : null],
-            ["อำเภอ", districtLabel(plot.district)],
+            ["เบอร์ติดต่อ", data.syntheticPhone && <SyntheticContact phone={data.syntheticPhone} />],
+            ["อำเภอ", districtLabel(plot.district, data.outsideNan)],
             ["พิกัดจุดกึ่งกลาง", <code key="center">{mapped.centroid[1].toFixed(5)}, {mapped.centroid[0].toFixed(5)}</code>],
             ["พื้นที่", <code key="area">{quantity(plot.areaRai)} ไร่</code>],
             ["วันตัดรอบนโยบาย", <code key="cutoff">{data.cutoffDate}</code>],
@@ -167,17 +170,13 @@ export default async function PlotPage({ params, searchParams }: {
         <ModelBlock data={data} canAnalyze={analysis} /><QuotaBlock quota={data.quota} season={season?.code} />
         <section className="work-panel detail-block" id="risk">
           <SectionHeader title="Risk" />
-          {assessment ? <>
-            <div className="status-group"><StatusChip kind="risk" value={assessment.level} /><strong className="mono">{quantity(assessment.score, 0)} คะแนน</strong></div>
-            <p className="muted">กฎทดลอง · รุ่น {assessment.rulesVersion} · {dateTime(assessment.analyzedAt)}</p>
-            {assessment.reasons.length ? <ul className="reason-list">{assessment.reasons.map((row) => {
+          {assessment && <p className="muted">กฎทดลอง · รุ่น {assessment.rulesVersion} · {dateTime(assessment.analyzedAt)}</p>}
+          <PlotRisk assessment={assessment} modelStatus={plot.modelStatus} reference={(row) => {
               const [kind, ref] = row.evidence_ref.split(":");
               const link = kind.toLowerCase() === "model" ? "#model" : kind.toLowerCase() === "quota" ? "#quota"
                 : kind === "PLOT" || kind === "plot" ? href("/map", { plot: ref }) : href("/anomalies", { plotId: id });
-              return <li key={row.code}><div><code>{row.code}</code><span className="mono">{row.points > 0 ? "+" : ""}{quantity(row.points, 0)} คะแนน</span></div>
-                <p>{row.message_th}</p><Link className="work-link" href={link}>ดูข้อมูลอ้างอิง <ArrowRight size={14} /></Link></li>;
-            })}</ul> : <p className="muted">ไม่พบปัจจัยที่เพิ่มคะแนนตามกฎชุดนี้</p>}
-          </> : <EmptyState title="ยังไม่มีผลประเมิน Risk" />}
+              return <Link className="work-link" href={link}>ดูข้อมูลอ้างอิง</Link>;
+          }} />
         </section>
       </div>
     </div>

@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Map as LibreMap } from "maplibre-gl";
 import type { PlotGeometry } from "@/shared/domain";
-import { districtLabel, provenanceLabels, type ColorMode, type MapOverlap, type MapPlot, statusFor, statuses, statusValue, quantity, percent, url } from "@/shared/monitoring";
+import { districtLabel, outsideNanWarning, provenanceLabels, type ColorMode, type MapOverlap, type MapPlot, statusFor, statuses, statusValue, quantity, percent, url } from "@/shared/monitoring";
 import type { plotPanel } from "@/server/plots/monitoring";
 import { plotGeometry } from "@/server/geo/geometry";
 import { Button } from "@/components/ui/button";
@@ -20,9 +20,12 @@ import { type FarmOption, type GeometryWarning, OverlapWarnings, PlotForm, Uploa
 import { AnalysisAction } from "./plot-actions";
 import { KeyValues, QuotaBar, StatusChip } from "./ui";
 
+import { SyntheticContact } from "../synthetic-contact";
+import { PlotRisk } from "./plot-risk";
+
 type Panel = Awaited<ReturnType<typeof plotPanel>>;
 type Session = ReturnType<typeof import("./drawing").drawing>;
-type Draft = { geometry: PlotGeometry; areaRai: number; overlaps: GeometryWarning[]; edit?: { id: string; version: number } };
+type Draft = { geometry: PlotGeometry; areaRai: number; outsideNan: boolean; overlaps: GeometryWarning[]; edit?: { id: string; version: number } };
 type Mode = "draw" | "edit" | "measure" | null;
 
 function findView(params: URLSearchParams): View | undefined {
@@ -158,7 +161,7 @@ export function MonitorMap({ plots, intersections, farmers, seasons, seasonId, s
     setBusy(true);
     try {
       if (!plotGeometry.safeParse(geometry).success) throw new Error("invalid");
-      const check = await api<{ areaRai: number; overlaps: GeometryWarning[] }>("/api/plots/overlap", json("POST", { geometry, plotId: edit?.id }));
+      const check = await api<{ areaRai: number; outsideNan: boolean; overlaps: GeometryWarning[] }>("/api/plots/overlap", json("POST", { geometry, plotId: edit?.id }));
       setDraft({ ...check, geometry, edit });
       setPreview([geometry]);
     } catch (fault) {
@@ -324,8 +327,11 @@ export function MonitorMap({ plots, intersections, farmers, seasons, seasonId, s
               <StatusChip kind="eligibility" value={panel.plot.procurementEligibility} prefix="สิทธิ์" />
               <StatusChip kind="risk" value={panel.plot.risk?.level} prefix="Risk" />
             </div>
+            {panel.outsideNan && <p className="work-warning">{outsideNanWarning}</p>}
             <OverlapWarnings overlaps={warnings.length ? warnings : panel.overlaps} />
-            <KeyValues rows={[["พื้นที่", quantity(panel.plot.areaRai) + " ไร่"], ["อำเภอ", districtLabel(panel.plot.district)], ["เกษตรกร", panel.plot.farmer?.name]]} />
+            <KeyValues rows={[["พื้นที่", quantity(panel.plot.areaRai) + " ไร่"], ["อำเภอ", districtLabel(panel.plot.district, panel.outsideNan)], ["เกษตรกร", panel.plot.farmer?.name],
+              ["เบอร์ติดต่อ", panel.syntheticPhone && <SyntheticContact phone={panel.syntheticPhone} />]]} />
+            <section><h3>Risk</h3><PlotRisk assessment={panel.assessment} modelStatus={panel.plot.modelStatus} /></section>
             <section><h3>ผลโมเดล Forestix</h3>
               {panel.modelReference && <KeyValues rows={[["Forestix ref", <code key="ref">{panel.modelReference}</code>]]} />}
               {panel.plot.stale && <p className="work-warning">ผลวิเคราะห์อาจไม่ตรง · ขอบแปลงถูกแก้หลังวิเคราะห์</p>}

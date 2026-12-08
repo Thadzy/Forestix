@@ -1,11 +1,11 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
-import { orgScope, type SessionUser } from "../auth/access";
+import { orgScope, requireDifferentConfirmer, type SessionUser } from "../auth/access";
 import type { Database, Transaction } from "../db/client";
-import { stockLedger } from "../db/schema";
+import { ledgerAdjustmentRequests, lots, stockLedger } from "../db/schema";
 import {
-  audit, grams, invalid, missing, mutate, ownedBy, page, pageQuery, permitsSupplierWrite,
-  supplierNetwork, transactionWriters, uuidQuery, visiblePlot, weightSql, type Mutation, type Reader,
+  audit, conflict, grams, invalid, missing, mutate, ownedBy, page, pageQuery, permitsSupplierWrite,
+  transactionWriters, uuidQuery, weightSql, type Mutation, type Reader,
 } from "../domain/context";
 import { commerce, indexById, posted, registry, type LedgerRow } from "../domain/data";
 import { procurement, riskPolicy } from "../domain/policy";
@@ -20,13 +20,13 @@ export const balanceQuery = pageQuery.extend(uuidQuery.shape).extend({
 
 export async function listBalances(db: Reader, actor: SessionUser, input: unknown) {
   const query = balanceQuery.parse(input);
-  const [reg, data, policy, network, riskRules] = await Promise.all([
-    registry(db, actor), commerce(db, actor, query.seasonId), procurement(db, actor), supplierNetwork(db, actor), riskPolicy(db, actor),
+  const [reg, data, policy, riskRules] = await Promise.all([
+    registry(db, actor), commerce(db, actor, query.seasonId), procurement(db, actor), riskPolicy(db, actor),
   ]);
   if (query.seasonId && !reg.seasons.some((season) => season.id === query.seasonId)) throw missing("ไม่พบฤดูกาล");
-  const entries = data.ledger.filter((row) => !network || network.has(row.holderId));
-  const allowedLots = data.lots.filter((lot) => !network || network.has(lot.holderId));
-  const plots = reg.plots.filter((plot) => visiblePlot(plot.farmer?.supplierId, network));
+  const entries = data.ledger;
+  const allowedLots = data.lots;
+  const plots = reg.plots;
   const txns = indexById(data.transactions);
   const plotEntries = query.level === "PLOT" ? data.transactions.flatMap((txn) => {
     const base = txns.get(txn.refTransactionId ?? txn.id);
@@ -52,7 +52,7 @@ export async function listBalances(db: Reader, actor: SessionUser, input: unknow
       id: lot.id, code: lot.code, name: lot.code, seasonId: lot.seasonId,
       entries: lotGroups.get([lot.holderId, lot.id, lot.seasonId].join(":")) ?? [],
     })),
-    SUPPLIER: () => reg.suppliers.filter((row) => !network || network.has(row.id)).flatMap((row) => seasons.map((season) => ({
+    SUPPLIER: () => reg.suppliers.flatMap((row) => seasons.map((season) => ({
       id: row.id, code: row.code, name: row.name, seasonId: season.id,
       entries: supplierGroups.get(row.id + ":" + season.id) ?? [],
     }))),
@@ -76,9 +76,7 @@ export async function listBalances(db: Reader, actor: SessionUser, input: unknow
         ...row, ...balance, varianceKg, status: varianceKg > 0 ? "VIOLATION" : "BALANCED",
         risk: query.level === "LOT" || query.level === "SUPPLIER" ? assessMassBalance(violation?.id, riskRules) : null,
         ...(query.timeline === "true" ? {
-          timeline: network ? timeline.map((entry) => ({
-            ...entry, transactionId: entry.transactionId && network.has(txns.get(entry.transactionId)?.supplierId ?? "") ? entry.transactionId : null,
-          })) : timeline,
+          timeline,
         } : {}),
       };
     });
@@ -102,12 +100,11 @@ const entrySchema = z.object({
 export function addLedgerEntry(db: Database, ctx: Mutation, input: unknown,
   refresh: (tx: Transaction, ctx: Mutation, seasonId: string) => Promise<unknown>) {
   const payload = entrySchema.parse(input);
-  const roles = payload.movement === "LOSS" ? transactionWriters : ["ADMIN", "COMPLIANCE_OFFICER"] as const;
-  return mutate(db, ctx, roles, async (tx) => {
+  return mutate(db, ctx, transactionWriters, async (tx) => {
     const { actor } = ctx;
     const data = await commerce(tx, actor);
     const lot = data.lots.find(({ id }) => id === payload.lotId);
-    if (!lot || !permitsSupplierWrite(actor, lot.holderId)) throw missing("ไม่พบล็อต");
+    if (!lot || !permitsSupplierWrite(actor)) throw missing("ไม่พบล็อต");
     if (payload.quantityKg < 0 && payload.movement !== "ADJUSTMENT") throw invalid("น้ำหนักต้องมากกว่าศูนย์");
     if (payload.movement === "OPENING") {
       const [prior] = await tx.select({ id: stockLedger.id }).from(stockLedger).where(and(
@@ -120,11 +117,50 @@ export function addLedgerEntry(db: Database, ctx: Mutation, input: unknown,
     if (!season || date.toISOString().slice(0, 10) < season.startsOn || date.toISOString().slice(0, 10) > season.endsOn) {
       throw invalid("วันที่เคลื่อนไหวอยู่นอกฤดูกาล");
     }
+    if (payload.movement === "ADJUSTMENT") {
+      const [request] = await tx.insert(ledgerAdjustmentRequests).values({
+        ...ownedBy(ctx), lotId: lot.id, quantityKg: weightSql(grams(payload.quantityKg)), reason: payload.reason, occurredAt: date,
+      }).returning();
+      await audit(tx, ctx, "REQUEST_LEDGER_ADJUSTMENT", "ledger_adjustment_requests", request.id, request);
+      return { ...request, status: "PENDING_APPROVAL" as const };
+    }
     const entry = await appendMovement(tx, ctx, {
       holderId: lot.holderId, lotId: lot.id, seasonId: lot.seasonId, movement: payload.movement,
       quantityKg: weightSql(grams(payload.quantityKg)), reason: payload.reason, occurredAt: date,
-      approverId: payload.movement === "ADJUSTMENT" ? actor.id : null,
+      approverId: null,
     });
+    await refresh(tx, ctx, lot.seasonId);
+    return entry;
+  });
+}
+
+export async function pendingLedgerAdjustments(db: Reader, actor: SessionUser, input: unknown) {
+  const query = pageQuery.extend({ lotId: z.uuid().optional() }).parse(input);
+  const rows = await db.select().from(ledgerAdjustmentRequests).where(and(
+    orgScope(ledgerAdjustmentRequests.organizationId, actor), isNull(ledgerAdjustmentRequests.entryId),
+    query.lotId ? eq(ledgerAdjustmentRequests.lotId, query.lotId) : undefined,
+  )).orderBy(ledgerAdjustmentRequests.createdAt, ledgerAdjustmentRequests.id);
+  return page(rows, query);
+}
+
+export function approveLedgerAdjustment(db: Database, ctx: Mutation, input: unknown,
+  refresh: (tx: Transaction, ctx: Mutation, seasonId: string) => Promise<unknown>) {
+  const payload = z.object({ adjustmentId: z.uuid(), reason: entrySchema.shape.reason }).parse(input);
+  return mutate(db, ctx, transactionWriters, async (tx) => {
+    const where = and(orgScope(ledgerAdjustmentRequests.organizationId, ctx.actor), eq(ledgerAdjustmentRequests.id, payload.adjustmentId));
+    const [row] = await tx.select().from(ledgerAdjustmentRequests).where(where).for("update");
+    if (!row) throw missing("ไม่พบรายการปรับยอด");
+    if (row.entryId) throw conflict("รายการนี้ได้รับการยืนยันแล้ว");
+    requireDifferentConfirmer(ctx.actor, row.createdBy);
+    const [lot] = await tx.select().from(lots).where(and(orgScope(lots.organizationId, ctx.actor), eq(lots.id, row.lotId)));
+    if (!lot) throw missing("ไม่พบล็อต");
+    const entry = await appendMovement(tx, ctx, {
+      holderId: lot.holderId, lotId: lot.id, seasonId: lot.seasonId, movement: "ADJUSTMENT",
+      quantityKg: row.quantityKg, reason: row.reason, occurredAt: row.occurredAt, approverId: ctx.actor.id,
+    });
+    const [approved] = await tx.update(ledgerAdjustmentRequests)
+      .set({ approvedBy: ctx.actor.id, entryId: entry.id, updatedAt: new Date() }).where(where).returning();
+    await audit(tx, ctx, "APPROVE_LEDGER_ADJUSTMENT", "ledger_adjustment_requests", row.id, { ...approved, approvalReason: payload.reason }, row);
     await refresh(tx, ctx, lot.seasonId);
     return entry;
   });

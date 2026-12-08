@@ -7,11 +7,14 @@ import type { Database } from "../db/client";
 import { anomalyCases } from "../db/schema";
 import { audit, detectionRoles, missing, mutate, ownedBy, type Mutation } from "../domain/context";
 import { registry } from "../domain/data";
+import { procurement } from "../domain/policy";
+import { imageryEvidence, imageryPair } from "../imagery/review-evidence";
 
 export function requestPlotReview(db: Database, ctx: Mutation, input: unknown) {
-  const { plotIds, seasonId, reason } = z.object({
+  const { plotIds, seasonId, reason, imagery } = z.object({
     plotIds: z.array(z.uuid()).min(1).max(50), seasonId: z.uuid().optional(), reason: z.string().trim().min(3).max(1000),
-  }).parse(input);
+    imagery: imageryPair.optional(),
+  }).refine((body) => !body.imagery || body.plotIds.length === 1).parse(input);
   return mutate(db, ctx, detectionRoles, async (tx) => {
     const reg = await registry(tx, ctx.actor);
     if (seasonId && !reg.seasons.some((row) => row.id === seasonId)) throw missing("ไม่พบฤดูกาล");
@@ -21,24 +24,25 @@ export function requestPlotReview(db: Database, ctx: Mutation, input: unknown) {
       if (!plot) throw missing("ไม่พบแปลง");
       return plot;
     });
-    const open = await tx.select({ plotId: anomalyCases.plotId }).from(anomalyCases).where(and(
+    const signal = imagery ? await imageryEvidence(tx, selected[0], imagery, (await procurement(tx, ctx.actor)).ndvi_drop_threshold) : undefined;
+    const signalKey = signal ? "SENTINEL_2:" + signal.beforeId + ":" + signal.afterId : undefined;
+    const open = await tx.select({ plotId: anomalyCases.plotId, id: anomalyCases.id }).from(anomalyCases).where(and(
       orgScope(anomalyCases.organizationId, ctx.actor), eq(anomalyCases.type, "MODEL_REVIEW_REQUIRED"),
-      inArray(anomalyCases.status, openStatuses), inArray(anomalyCases.plotId, plotIds),
+      signalKey ? eq(anomalyCases.dedupeKey, signalKey) : inArray(anomalyCases.status, openStatuses), inArray(anomalyCases.plotId, plotIds),
     ));
     const already = new Set(open.map(({ plotId }) => plotId));
     const detectedAt = new Date();
     const values = selected.filter(({ id }) => !already.has(id)).map((plot) => {
       const id = randomUUID();
-      return { ...ownedBy(ctx), id, code: "CASE-" + id, dedupeKey: "MANUAL_PLOT_REVIEW:" + id,
-        type: "MODEL_REVIEW_REQUIRED" as const, severity: "MEDIUM" as const, reasonCode: "MANUAL_PLOT_REVIEW",
+      return { ...ownedBy(ctx), id, code: "CASE-" + id, dedupeKey: signalKey ?? "MANUAL_PLOT_REVIEW:" + id,
+        type: "MODEL_REVIEW_REQUIRED" as const, severity: "MEDIUM" as const, reasonCode: signal ? "SENTINEL_2_CHANGE" : "MANUAL_PLOT_REVIEW",
         explanationTh: reason, detectedAt, plotId: plot.id, seasonId,
         relatedEntities: { plotIds: [plot.id], supplierIds: plot.farmer?.supplierId ? [plot.farmer.supplierId] : [] },
-        evidence: [{ kind: "PLOT", id: plot.id }],
+        evidence: [{ kind: "PLOT", id: plot.id }, ...(signal ? [{ kind: "SENTINEL_2", ...signal }] : [])],
       };
     });
     if (values.length) await tx.insert(anomalyCases).values(values);
-    await audit(tx, ctx, "REQUEST_PLOT_REVIEW", "organizations", ctx.actor.organizationId,
-      { plotIds: selected.map(({ id }) => id), caseIds: values.map(({ id }) => id), seasonId, reason });
-    return { created: values.length, existing: already.size };
+    for (const row of values) await audit(tx, ctx, "REQUEST_PLOT_REVIEW", "anomaly_cases", row.id, row);
+    return { created: values.length, existing: already.size, caseIds: [...values, ...open].map(({ id }) => id) };
   });
 }

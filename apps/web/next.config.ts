@@ -2,10 +2,18 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import type { NextConfig } from "next";
 
-let version = "unknown";
-try {
-  version = execFileSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-} catch {}
+function releaseVersion() {
+  const sha = process.env.APP_RELEASE_SHA?.trim() || process.env.VERCEL_GIT_COMMIT_SHA?.trim();
+  if (sha) return sha.slice(0, 7);
+
+  try {
+    return execFileSync("git", ["rev-parse", "--short", "HEAD"], {
+      encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
+    }).trim() || "unavailable";
+  } catch {
+    return "unavailable";
+  }
+}
 
 const csp = [
   "default-src 'self'",
@@ -28,7 +36,7 @@ const config: NextConfig = {
   outputFileTracingRoot: path.join(process.cwd(), "../.."),
   outputFileTracingIncludes: { "/api/jobs/**": ["../../fixtures/forestix/predictions.json"], "/api/health": ["../../fixtures/forestix/predictions.json"] },
   experimental: { authInterrupts: true, cpus: 2 },
-  env: { WOODSENSE_VERSION: version },
+  env: { WOODSENSE_VERSION: releaseVersion() },
   async headers() {
     return [{
       source: "/((?!api/evidence/).*)",

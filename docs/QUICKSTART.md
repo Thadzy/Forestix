@@ -11,19 +11,28 @@ npm run db:seed
 npm run dev
 ```
 
-เปิด [หน้าล็อกอิน](http://localhost:3000/login) แล้วกดอีเมลในตารางบัญชีสาธิตเพื่อกรอกอีเมล ระบบใช้รหัสจาก `SEED_DEMO_PASSWORD` ร่วมกันสำหรับ 7 บทบาท ได้แก่ `admin`, `compliance-officer`, `reviewer`, `factory`, `aggregator`, `collector` และ `viewer` ที่โดเมน `demo.woodsense.test`
+เปิด [หน้าล็อกอิน](http://localhost:3000/login) แล้วกดอีเมลในตารางบัญชีสาธิตเพื่อกรอกอีเมล ระบบใช้รหัสจาก `SEED_DEMO_PASSWORD` ร่วมกันสำหรับ 4 บัญชี ได้แก่ `admin` (ผู้ดูแลระบบ), `officer1` และ `officer2` (เจ้าหน้าที่ตรวจสอบ), และ `monitor` (ผู้ติดตาม) ที่โดเมน `demo.woodsense.test`
 
-หลังล็อกอิน เลือกฤดูกาลจากแถบบน แล้วกด Ctrl+K หรือ ⌘K เพื่อค้นหารหัสแปลง `NAN-MC-` หรือ `F-SYN-0001` ใช้บัญชี Admin หากต้องการเปิดครบ 11 หน้า บัญชี Compliance เปิดหน้าตั้งค่าได้จากคำสั่งค้นหาหรือ URL โดยตรงสำหรับสิทธิ์อ่านนโยบาย
+หลังล็อกอิน เลือกฤดูกาลจากแถบบน แล้วกด Ctrl+K หรือ ⌘K เพื่อค้นหารหัสแปลง `NAN-MC-` หรือ `F-SYN-0001` ใช้บัญชี Admin หากต้องการเปิดครบ 11 หน้า หน้าตั้งค่าเปิดได้ด้วยบัญชี Admin ส่วน Monitor อ่านข้อมูลและส่งออก CSV ได้
 
 ## ตรวจระบบ
 
 - [Health endpoint](http://localhost:3000/api/health) แสดงสถานะฐานข้อมูล โหมดและสถานะ adapter
-- `POST /api/jobs` ใช้ session ของ Admin, Compliance Officer หรือ Reviewer ส่ง JSON `{"plotId":"<UUID>","cutoffDate":"2020-12-31"}` อ่านผลผ่าน `GET /api/jobs/<UUID>`
+- `POST /api/jobs` ใช้ session ของ Admin หรือ Officer ส่ง JSON `{"plotId":"<UUID>","cutoffDate":"2020-12-31"}` อ่านผลผ่าน `GET /api/jobs/<UUID>`
 - `POST /api/jobs/tick` ใช้ `Authorization: Bearer <CRON_SECRET>` เพื่อประมวลผลงานค้าง ในเครื่อง `after()` เริ่มงานหลังตอบคำขอ
 - `GET /api/evidence/<UUID>` ใช้ session และสิทธิ์เข้าถึงแปลง
 - ตรวจโค้ดด้วย `npm run typecheck`, `npm run lint`, `npm test` และ `npm run build`
 
-`npm run db:seed` ใช้ซ้ำได้และเก็บข้อมูลสาธิตชุดเดิม รหัสผ่านอ่านตอน seed ครั้งแรก ผู้ใช้ที่สร้างแล้วใช้รหัสเดิม
+`npm run db:seed` ใช้ซ้ำได้เมื่อรุ่นและ RNG seed ตรงกับค่าที่บันทึกใน `system_settings` ผู้ใช้ที่สร้างแล้วใช้รหัสเดิม เมื่อพบ seed รุ่นเก่า ให้หยุด dev server ของ worktree นี้แล้วรัน
+
+```powershell
+npm run db:reset
+npm run db:seed
+```
+
+หรือรัน `npm run db:seed -- --reset` ในคำสั่งเดียว Reset สร้าง PGlite พร้อม migrations และสำรองฐานเดิมไว้ใน `.data/` ของ worktree ปัจจุบัน การ reset ใช้ได้กับ PGlite ในเครื่องเท่านั้น สำหรับ PostgreSQL ให้ใช้ฐานใหม่หรือดำเนินการย้ายข้อมูลตามขั้นตอนของผู้ดูแลระบบ
+
+แผนที่ใช้ขอบเขต Nan Province จาก geoBoundaries THA ADM1 โดยตัดเฉพาะจังหวัดน่านจากไฟล์ย่อ ขอบเขตใช้สำหรับเตือนพื้นที่นำร่อง ลิขสิทธิ์ข้อมูลต้นทาง © OpenStreetMap contributors / Wambacher ภายใต้ ODbL 1.0 [ข้อมูลต้นทาง](https://www.geoboundaries.org/api/current/gbOpen/THA/ADM1/) · [ใบอนุญาต](https://opendatacommons.org/licenses/odbl/1-0/).
 
 ## PostgreSQL 16 ในเครื่อง
 

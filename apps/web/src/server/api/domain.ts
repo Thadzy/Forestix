@@ -53,12 +53,13 @@ export async function domainRead(request: Request,
 }
 
 export async function domainWrite(request: Request, roles: readonly Role[],
-  handler: (db: Database, ctx: Mutation, body: unknown) => Promise<unknown>, options: { status?: number; upload?: boolean; multipart?: boolean } = {}) {
+  handler: (db: Database, ctx: Mutation, body: unknown) => Promise<unknown>,
+  options: { status?: number; upload?: boolean; multipart?: boolean; multipartLimit?: number } = {}) {
   try {
     verifyOrigin(request);
     const actor = requireRole(await requestUser(), roles);
     limit("mutation:" + actor.id, 120);
-    const input = options.multipart ? await readMultipart(request) : await readJson(request);
+    const input = options.multipart ? await readMultipart(request, options.multipartLimit ?? bodyLimit) : await readJson(request);
     if (options.upload) limit("import:" + actor.id, 10, 60 * 60_000);
     return Response.json(await handler(database(), { actor, ip: requestIp(request.headers) }, input), {
       status: options.status ?? 200, headers: { "Cache-Control": "private, no-store" },
@@ -66,23 +67,23 @@ export async function domainWrite(request: Request, roles: readonly Role[],
   } catch (error) { return apiError(error); }
 }
 
-async function readMultipart(request: Request) {
+async function readMultipart(request: Request, maxBytes: number) {
   const tooLarge = () => new RequestError(413, "ข้อมูลที่ส่งต้องไม่เกิน 4 MB");
-  if (Number(request.headers.get("content-length")) > bodyLimit) throw tooLarge();
+  if (Number(request.headers.get("content-length")) > maxBytes) throw tooLarge();
   const contentType = request.headers.get("content-type") ?? "";
   if (!request.body || !/^multipart\/form-data;/i.test(contentType)) throw new RequestError(415, "ต้องส่งไฟล์แบบ multipart/form-data");
   let size = 0;
   const stream = request.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
       size += chunk.byteLength;
-      if (size > bodyLimit) throw tooLarge();
+      if (size > maxBytes) throw tooLarge();
       controller.enqueue(chunk);
     },
   }));
   try {
     return await new Response(stream, { headers: { "Content-Type": contentType } }).formData();
   } catch {
-    if (size > bodyLimit) throw tooLarge();
+    if (size > maxBytes) throw tooLarge();
     throw new RequestError(400, "อ่านไฟล์แนบไม่ได้");
   }
 }

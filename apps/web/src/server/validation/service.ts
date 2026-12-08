@@ -1,3 +1,4 @@
+import { roleCodes } from "../../shared/domain";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNotNull, ne } from "drizzle-orm";
@@ -86,7 +87,7 @@ export function storeValidationPair(db: Database, ctx: Mutation, pair: [Validati
   });
 }
 
-export const validationReaders = ["ADMIN", "COMPLIANCE_OFFICER", "REVIEWER", "FACTORY", "VIEWER"] as const;
+export const validationReaders = roleCodes;
 export async function latestValidation(db: Reader, actor: SessionUser) {
   requireRole(actor, validationReaders);
   const [run] = await db.select().from(validationRuns).where(orgScope(validationRuns.organizationId, actor))

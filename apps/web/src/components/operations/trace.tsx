@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { Background, BackgroundVariant, Controls, Handle, Position, ReactFlow, type Edge, type Node, type NodeProps } from "@xyflow/react";
+import { useRef, useState } from "react";
+import { Background, BackgroundVariant, Controls, Handle, Position, ReactFlow, type Edge, type Node, type NodeProps, type ReactFlowInstance } from "@xyflow/react";
 import { ArrowDownToLine, Factory, Network, Search, Sprout, Truck, Unlink2, UserRound, Warehouse } from "lucide-react";
 import { BalanceRisk } from "@/components/monitoring/balance-risk";
 import { PageHeading } from "@/components/monitoring/ui";
@@ -32,6 +32,7 @@ function TraceCard({ data, selected }: NodeProps<FlowNode>) {
   </div>;
 }
 const nodeTypes = { traceNode: TraceCard };
+const initialOrigins = 8;
 
 function Tree({ graph, active, select }: { graph: Graph; active: string; select: (id: string) => void }) {
   const map = new Map(graph.nodes.map((n) => [n.id, n]));
@@ -65,22 +66,30 @@ function Tree({ graph, active, select }: { graph: Graph; active: string; select:
 
 function GraphView({ graph, season, shownTree }: { graph: Graph; season?: string; shownTree: boolean }) {
   const [active, setActive] = useState(graph.root);
+  const [showOrigins, setShowOrigins] = useState(false);
+  const flow = useRef<ReactFlowInstance<FlowNode, Edge>>(null);
   const selected = graph.nodes.find((n) => n.id === active) ?? graph.nodes.find((n) => n.id === graph.root);
   const attribution = active === graph.root ? graph.attribution : graph.attributionByNode[active] ?? [];
+  const origins = graph.nodes.filter((node) => node.kind === "PLOT" && node.id !== graph.root);
+  const collapsed = new Set(showOrigins ? [] : origins.slice(initialOrigins).map(({ id }) => id));
+  for (const edge of graph.edges) {
+    if (edge.kind === "HARVEST" && collapsed.has(edge.source)) collapsed.add(edge.target);
+  }
   const lanes = new Map<number, number>();
-  const flowNodes: FlowNode[] = graph.nodes.map((data) => {
+  const flowNodes: FlowNode[] = graph.nodes.filter(({ id }) => !collapsed.has(id)).map((data) => {
     const row = lanes.get(data.lane) ?? 0;
     lanes.set(data.lane, row + 1);
     return { id: data.id, type: "traceNode", position: { x: data.lane * 252, y: row * 80 },
       data, selected: active === data.id, draggable: false, selectable: true, ariaLabel: data.code || data.label };
   });
-  const edges: Edge[] = graph.edges.map(({ id, source, target, kg, broken, kind }) => ({
+  const edges: Edge[] = graph.edges.filter(({ source, target }) => !collapsed.has(source) && !collapsed.has(target))
+    .map(({ id, source, target, kg, broken, kind }) => ({
     id, source, target, label: `${quantity(kg)} kg`, type: "smoothstep",
     style: { stroke: broken ? "#A31F16" : "#64748B", strokeDasharray: broken ? "6 4" : undefined, strokeWidth: 1.5 },
     labelStyle: { fill: broken ? "#A31F16" : "#334155", fontSize: 12 },
     ariaLabel: `${kind} ${quantity(kg)} kg`, labelBgStyle: { fill: "#FFFFFF", fillOpacity: 0.94 },
   }));
-  const dense = Math.max(...lanes.values()) > 8;
+  const rootNode = flowNodes.find(({ id }) => id === graph.root);
   const nodeLink = selected?.kind === "PLOT" ? url("/plots/" + selected.entityId, { season })
     : selected?.kind === "FARMER" ? url("/data", { season, farmer: selected.entityId })
     : selected?.kind === "LOT" ? url("/quota", { season, tab: "balance", level: "LOT", ledger: selected.entityId })
@@ -89,14 +98,25 @@ function GraphView({ graph, season, shownTree }: { graph: Graph; season?: string
   return <div className="ops-trace">
     <div>
       {!shownTree && <><div className="ops-trace-desktop">
+        <div className="ops-actions mb-2">
+          <Button variant="outline" onClick={() => void flow.current?.fitView({ padding: 0.12, maxZoom: 1 })}>พอดีกราฟ</Button>
+          {origins.length > initialOrigins && <Button variant="outline" onClick={() => {
+            if (showOrigins) setActive(graph.root);
+            setShowOrigins(!showOrigins);
+          }}>{showOrigins ? "ย่อแปลงต้นทาง" : `+ ${origins.length - initialOrigins} แปลงต้นทาง`}</Button>}
+        </div>
         <div className="ops-lanes muted" aria-label="ลำดับการไหล">{stages.map((stage) => <span key={stage}>{stage}</span>)}</div>
         <div className="work-panel ops-trace-canvas">
           <ReactFlow nodes={flowNodes} edges={edges} nodeTypes={nodeTypes}
             onNodeClick={(_, node) => setActive(node.id)} onSelectionChange={({ nodes }) => { if (nodes[0]) setActive(nodes[0].id); }}
-            fitView={!dense} defaultViewport={{ x: 10, y: 16, zoom: 0.48 }}
-            fitViewOptions={{ padding: 0.12, maxZoom: 1 }} minZoom={0.08} maxZoom={1.6}
+            defaultViewport={{ x: 0, y: 0, zoom: 0.9 }}
+            onInit={(instance) => {
+              flow.current = instance;
+              if (rootNode) void instance.setCenter(rootNode.position.x + 100, rootNode.position.y + 28, { zoom: 0.9 });
+            }}
+            minZoom={0.08} maxZoom={1.6}
             nodesConnectable={false} nodesDraggable={false} proOptions={{ hideAttribution: true }} aria-label="กราฟเส้นทางสมดุลมวล">
-            <Background variant={BackgroundVariant.Dots} gap={18} color="#CBD5E1" /><Controls showInteractive={false} />
+            <Background variant={BackgroundVariant.Dots} gap={18} color="#CBD5E1" /><Controls showInteractive={false} showFitView={false} />
           </ReactFlow>
         </div>
       </div><div className="ops-trace-mobile"><Tree graph={graph} active={active} select={setActive} /></div></>}
@@ -108,13 +128,13 @@ function GraphView({ graph, season, shownTree }: { graph: Graph; season?: string
         <strong className="mono ops-id">{selected.code || selected.label}</strong>
         {selected.code && selected.label !== selected.code && <p>{selected.label}</p>}
         {selected.kind === "UNKNOWN" && <Notice warning>ไม่ทราบที่มา · MISSING_TRACEABILITY
-          <a className="work-link block" href={url("/anomalies", { season, type: "MISSING_TRACEABILITY" })}>ดูเคสเส้นทางขาดหาย →</a>
+          <a className="work-link block" href={url("/anomalies", { season, type: "MISSING_TRACEABILITY" })}>ดูเคสเส้นทางขาดหาย</a>
         </Notice>}
         {selected.kind === "LOT" && <div className="ops-stack mt-2">
           <div>Risk ล็อต <BalanceRisk risk={selected.lotRisk} /></div>
           <div>Risk ผู้ถือ <BalanceRisk risk={selected.holderRisk} /></div>
         </div>}
-        {nodeLink && <a href={nodeLink} className="work-link">เปิดข้อมูล →</a>}
+        {nodeLink && <a href={nodeLink} className="work-link">{selected?.kind === "PLOT" ? "เปิดหน้าแปลง" : selected?.kind === "TRANSACTION" ? "เปิดธุรกรรม" : selected?.kind === "LOT" ? "เปิดล็อต" : selected?.kind === "FARMER" ? "เปิดข้อมูลเกษตรกร" : "เปิดข้อมูลรถ"}</a>}
       </div>}
       <h3 className="font-semibold">สัดส่วนจากแปลงต้นทาง</h3>
       {attribution.length ? <OpsTable label="น้ำหนักและสัดส่วนรายแปลง" rows={attribution} columns={[
@@ -134,7 +154,7 @@ export function TraceView({ results, graph, params, selectedKind, selectedId, mi
   const link = (patch: typeof params = {}) => url("/trace", { ...params, ...patch });
   const season = String(params.season ?? "");
   return <>
-    <PageHeading title="Traceability" description="ตามเส้นทางจากแปลงถึงโรงงาน และย้อนดูสัดส่วนที่มาของวัตถุดิบ" />
+    <PageHeading title="Traceability" />
     <form action="/trace" className="ops-filter">
       <input type="hidden" name="season" value={season} />
       <label className="ops-field ops-search">ค้นหาเส้นทาง<input className="field" name="q" maxLength={150}
@@ -143,7 +163,7 @@ export function TraceView({ results, graph, params, selectedKind, selectedId, mi
       <Button variant="outline" type="submit"><Search />ค้นหา</Button>
     </form>
     <div className="ops-stack">
-      <Notice>Mass-balance traceability — ไม่ใช่การยืนยันแหล่งที่มาทางกายภาพรายเมล็ด</Notice>
+      <Notice>Mass-balance traceability ไม่ใช่การยืนยันแหล่งที่มาทางกายภาพรายเมล็ด</Notice>
       {missing && <Notice warning>ไม่พบรายการสำหรับ Traceability ในฤดูกาลนี้</Notice>}
       {graph && <section className="ops-stack">
         <div className="ops-actions">

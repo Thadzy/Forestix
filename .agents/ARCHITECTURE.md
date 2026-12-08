@@ -91,7 +91,7 @@ Detection runs: after import, after transaction create, and via "Run detection" 
 
 ## 8. Auth & security
 - Email + password (bcryptjs cost 12) → session row + httpOnly, Secure, SameSite=Lax cookie (random 32-byte token, hashed in DB). 12 h expiry.
-- Roles: ADMIN, COMPLIANCE_OFFICER, REVIEWER, FACTORY, AGGREGATOR, COLLECTOR, VIEWER. Permissions matrix in DESIGN_SPEC §9. Enforced server-side in every route handler and server action (`requireRole`), and every query filtered by `organization_id` of session.
+- Roles are ADMIN, OFFICER and MONITOR under D-020. The permission matrix is in DESIGN_SPEC §9. Server-side guards enforce role-based access and business data is scoped to the session's `organization_id`.
 - Input validation: zod on every API body/query. GeoJSON: type Polygon/MultiPolygon, closed rings, ≥4 positions, lng 97–106 / lat 5–21 (Thailand bounds, configurable), self-intersection check (turf kinks), max 5,000 vertices, max file 5 MB.
 - CSV import: papaparse, max 10 MB / 20,000 rows, header schema check, row-level errors, preview before commit, idempotent by external_ref.
 - SVG evidence: sanitized with DOMPurify (svg profile, no foreignObject/script/on*), served from `/api/evidence/:id` with `Content-Type: image/svg+xml`, `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox`, displayed via `<img>`.

@@ -5,6 +5,7 @@ import { intersectsBounds, overlap, plotGeometry } from "../geo/geometry";
 import { groupBy, ledgerByLot, massBalance } from "../ledger/balance";
 import { quotaStorage, salesEligibility } from "../quota/service";
 import { linkedTransfers, netWeights, txnOrder } from "../trace/engine";
+import { compareTransactionCodes } from "../transactions/codes";
 import type { procurement } from "../domain/policy";
 
 export type AnomalyType = (typeof anomalyTypes)[number];
@@ -140,7 +141,7 @@ export function detect(reg: Registry, data: Commerce, policy: Awaited<ReturnType
   }
   for (const row of [...data.transactions].sort((a, b) => +a.createdAt - +b.createdAt
     || Number(a.status === "SUSPECTED_DUPLICATE") - Number(b.status === "SUSPECTED_DUPLICATE")
-    || a.code.localeCompare(b.code) || txnOrder(a, b))) {
+    || compareTransactionCodes(a.code, b.code) || txnOrder(a, b))) {
     if (!["PURCHASE", "TRANSFER", "INTAKE"].includes(row.type)) continue;
     if (row.status !== "REJECTED" && row.status !== "CANCELLED" && row.duplicateDecision !== "DISTINCT") {
       const peer = seen.get(row.documentHash);

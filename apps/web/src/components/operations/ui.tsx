@@ -1,12 +1,21 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { flexRender, getCoreRowModel, useReactTable, type ColumnDef } from "@tanstack/react-table";
 import { ChevronLeft, ChevronRight, Columns3, Download, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/empty-state";
 import type { Option } from "@/shared/operations";
+
+const subscribeToHydration = () => () => {};
+const clientReady = () => true;
+const serverReady = () => false;
+
+// Client-only actions should stay disabled until React can handle the click.
+export function useActionReady() {
+  return useSyncExternalStore(subscribeToHydration, clientReady, serverReady);
+}
 
 export type Column<T> = {
   key: string; label: string; cell: (row: T) => ReactNode; numeric?: boolean; priority?: boolean; sort?: string; sorted?: "ascending" | "descending";
@@ -65,12 +74,12 @@ export function Pager({ offset, limit, total, href }: { offset: number; limit: n
 }
 
 export function OpsDialog({ open, onClose, title, description, children, drawer = false }: {
-  open: boolean; onClose: () => void; title: ReactNode; description: string; children: ReactNode; drawer?: boolean;
+  open: boolean; onClose: () => void; title: ReactNode; description?: string; children: ReactNode; drawer?: boolean;
 }) {
   return <Dialog open={open} onOpenChange={(value) => { if (!value) onClose(); }}>
-    <DialogContent className={drawer ? "ops-drawer" : "ops-dialog"}>
+    <DialogContent className={drawer ? "ops-drawer" : "ops-dialog"} {...(description ? {} : { "aria-describedby": undefined })}>
       <DialogTitle>{title}</DialogTitle>
-      <DialogDescription>{description}</DialogDescription>
+      {description && <DialogDescription>{description}</DialogDescription>}
       {children}
     </DialogContent>
   </Dialog>;

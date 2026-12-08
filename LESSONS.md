@@ -5,3 +5,25 @@
 - **Google Doc ใหญ่:** `read_doc` เกินลิมิต → ไฟล์ JSON → cp แล้วแตก tabs/paragraph/table ด้วย python (สคริปต์ดู PROGRESS 2026-12-06) ได้ `reference/team_plan.txt`
 - **Codex บนเครื่องนี้:** ต้องใช้ `-s danger-full-access` (workspace-write ออก npm registry ไม่ได้); คุม scope ด้วย prompt + review diff
 - Forestix: schema จริงอยู่ที่ `data/train/pipeline_out/predictions.json`; logic สถานะที่ `src/forestix/decision.py`; quota ที่ `pipeline.py` (GREEN=area×900, RED=0, AMBER=null)
+
+## Forestix branch export (2026-12-08)
+- Forestix repo is PUBLIC → never push WoodSense history there. Push a redacted snapshot to branch `woodsense-web` only (never `main`).
+- Update: snapshot main into the export worktree, redact account handles and Vercel IDs, check with git grep, commit, push to branch `woodsense-web` only.
+- Before any public push: scan `git log -p` for SEED_DEMO_PASSWORD value and postgres URLs/tokens (was 0 hits).
+
+## Do not run `npm run build` in the worktree with a running dev server (2026-12-08)
+- `next build` writes to the same `apps/web/.next` the dev server uses → dev server answers 500 afterwards.
+- Do: run release builds in a separate worktree, or stop dev → build → `Remove-Item apps/web/.next -Recurse` → restart `npm run dev`.
+
+## xyflow dark canvas (QA-20)
+- `@xyflow/react` 13 sets `color-scheme: light dark` on `.react-flow` and uses `light-dark()` → black canvas when the OS prefers dark. No `colorMode` prop in this version (tsc error).
+- Do: `.ops-trace-canvas .react-flow { color-scheme: light; }` (must target `.react-flow` itself, the parent is not enough).
+
+## Vercel Hobby limits (2026-12-09)
+- CLI deploys (no Git integration) have no VERCEL_GIT_COMMIT_SHA at runtime → /api/health version must come from a build-time constant, not env.
+- Hobby caps serverless functions per deployment at 12 (`exceeded_serverless_functions_per_deployment`). Before each deploy run `vercel build` locally and count functions; group API routes if close to the cap.
+- Deploy = local `vercel build` (Codex A ran it in WSL Ubuntu) + `vercel deploy --prebuilt --prod`: routes share one bundle (symlinks to login.func) so the Hobby 12-function cap is not hit, and the build sees .git so /api/health shows the SHA.
+- A full deploy + logged-in smoke burned Codex A from 79% to 0% of its 5 h quota → split: Codex A deploys (stop after alias), Codex B (or the other account) runs the logged-in smoke from a separate short prompt.
+- Smoke prompts: /settings is ADMIN-only (settingsRoles); expect 403 for OFFICER and MONITOR.
+- Vercel MCP connector has no access to team "Firm Impulse" (403 forbidden scope) → count functions / read deployments via Codex A (vercel CLI logged in), not the MCP.
+- `pg-connection-string` logs SSL-mode deprecation warnings as level error on Vercel: noise, not failures (check 5xx count instead).

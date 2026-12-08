@@ -4,12 +4,14 @@ import type { PlotGeometry } from "../../shared/domain";
 import { refreshDetection } from "../anomaly/service";
 import { canReadForestixRef, orgScope, requireRole, type SessionUser } from "../auth/access";
 import type { Database, Transaction } from "../db/client";
-import { cropSeasons, importJobs, mlAnalysisResults, plots, plotVersions, reviewDecisions } from "../db/schema";
-import { audit, conflict, missing, mutate, ownedBy, page, pageQuery, plotWriters, supplierNetwork, visiblePlot, type Mutation, type Reader } from "../domain/context";
+import { cropSeasons, farmers, importJobs, mlAnalysisResults, plots, plotVersions, reviewDecisions } from "../db/schema";
+import { audit, conflict, missing, mutate, ownedBy, page, pageQuery, plotWriters, type Mutation, type Reader } from "../domain/context";
 import { registry, type Registry } from "../domain/data";
 import { activeSeason } from "../domain/season";
+import { outsideNanWarning, syntheticContactPhone } from "../../shared/monitoring";
 import { districtPrefix, plotCodeAllocator, publicPlotCode } from "./codes";
 import { areaRai, boundColumns, intersectsBounds, overlap, plotBounds, plotGeometry } from "../geo/geometry";
+import { matchesPlotDistrict, outsideNanPilot } from "../geo/pilot";
 import { lockQuota, updateQuota } from "../quota/service";
 import { eligibility, finalStatus, modelStatus, provenance, riskAssessments, riskLevel } from "../db/schema";
 
@@ -23,26 +25,21 @@ const editSchema = z.object({
 }).refine(({ geometry, district, farmerId }) => !!(geometry || district || farmerId));
 type CreatePlot = z.output<typeof createSchema>;
 
-function writerCanUse(actor: SessionUser, supplierId: string | null | undefined) {
-  return actor.roles.includes("ADMIN") || actor.roles.includes("COMPLIANCE_OFFICER")
-    || actor.roles.includes("COLLECTOR") && !!actor.supplierId && supplierId === actor.supplierId;
-}
-
-function farmerFor(reg: Registry, actor: SessionUser, id: string) {
+function farmerFor(reg: Registry, id: string) {
   const farmer = reg.farmers.find((item) => item.id === id);
-  if (!farmer || !writerCanUse(actor, farmer.supplierId)) throw missing("ไม่พบเกษตรกร");
+  if (!farmer) throw missing("ไม่พบเกษตรกร");
   return farmer;
 }
 
 export async function findOverlaps(db: Reader, actor: SessionUser, geometry: PlotGeometry, exclude?: string) {
   const limits = boundColumns(geometry);
-  const [reg, network, candidates] = await Promise.all([
-    registry(db, actor), supplierNetwork(db, actor),
+  const [reg, candidates] = await Promise.all([
+    registry(db, actor),
     db.select({ id: plots.id }).from(plots).where(and(orgScope(plots.organizationId, actor),
       gte(plots.maxLng, limits.minLng), lte(plots.minLng, limits.maxLng), gte(plots.maxLat, limits.minLat), lte(plots.minLat, limits.maxLat))),
   ]);
   const ids = new Set(candidates.map(({ id }) => id));
-  return reg.plots.filter((plot) => ids.has(plot.id) && plot.id !== exclude && visiblePlot(plot.farmer?.supplierId, network))
+  return reg.plots.filter((plot) => ids.has(plot.id) && plot.id !== exclude)
     .flatMap((plot) => {
       const hit = overlap(geometry, plot.geometry);
       return hit ? [{ ...hit, plotId: plot.id, plotCode: plot.code }] : [];
@@ -52,7 +49,7 @@ export async function findOverlaps(db: Reader, actor: SessionUser, geometry: Plo
 export async function previewOverlap(db: Reader, actor: SessionUser, input: unknown) {
   const { geometry, plotId } = z.object({ geometry: plotGeometry, plotId: z.uuid().optional() }).parse(input);
   const overlaps = await findOverlaps(db, actor, geometry, plotId);
-  return { areaRai: areaRai(geometry), overlaps };
+  return { areaRai: areaRai(geometry), outsideNan: outsideNanPilot(geometry), overlaps };
 }
 
 async function versionPlot(tx: Transaction, ctx: Mutation, plot: typeof plots.$inferSelect, version: number, note: string, changed: boolean,
@@ -65,8 +62,8 @@ async function versionPlot(tx: Transaction, ctx: Mutation, plot: typeof plots.$i
   await audit(tx, ctx, "CREATE_PLOT_VERSION", "plot_versions", row.id, row);
 }
 
-function reserveCode(allocate: ReturnType<typeof plotCodeAllocator>, district: string) {
-  const code = allocate(district);
+function reserveCode(allocate: ReturnType<typeof plotCodeAllocator>, district: string, outsideNan: boolean) {
+  const code = allocate(district, outsideNan);
   if (!code) throw conflict("รหัสแปลงในอำเภอนี้เต็มแล้ว");
   return code;
 }
@@ -86,13 +83,14 @@ export function createPlot(db: Database, ctx: Mutation, input: unknown) {
   const row = createSchema.parse(input);
   return mutate(db, ctx, plotWriters, async (tx) => {
     const reg = await registry(tx, ctx.actor);
-    farmerFor(reg, ctx.actor, row.farmerId);
+    farmerFor(reg, row.farmerId);
     if (row.seasonId && !reg.seasons.some(({ id }) => id === row.seasonId)) throw missing("ไม่พบฤดูกาล");
     const allocate = plotCodeAllocator(reg.plots.map((plot) => plot.code));
-    const plot = await insertPlot(tx, ctx, row, reserveCode(allocate, row.district));
+    const outsideNan = outsideNanPilot(row.geometry);
+    const plot = await insertPlot(tx, ctx, row, reserveCode(allocate, row.district, outsideNan));
     const overlaps = await findOverlaps(tx, ctx.actor, row.geometry, plot.id);
     await refreshDetection(tx, ctx);
-    return { plot, overlaps };
+    return { plot, overlaps, outsideNan };
   });
 }
 
@@ -102,12 +100,14 @@ export function updatePlot(db: Database, ctx: Mutation, id: unknown, input: unkn
   return mutate(db, ctx, plotWriters, async (tx) => {
     const reg = await registry(tx, ctx.actor);
     const before = reg.plots.find((plot) => plot.id === plotId);
-    if (!before || !writerCanUse(ctx.actor, before.farmer?.supplierId)) throw missing("ไม่พบแปลง");
+    if (!before) throw missing("ไม่พบแปลง");
     if (row.expectedVersion && row.expectedVersion !== before.version) throw conflict("แปลงถูกแก้ไขแล้ว กรุณาโหลดข้อมูลล่าสุด");
-    if (row.farmerId) farmerFor(reg, ctx.actor, row.farmerId);
-    const code = row.district && districtPrefix(row.district) !== districtPrefix(before.district)
-      ? reserveCode(plotCodeAllocator(reg.plots.map((plot) => plot.code)), row.district) : before.code;
+    if (row.farmerId) farmerFor(reg, row.farmerId);
     const geometry = row.geometry ?? before.geometry;
+    const outsideNan = outsideNanPilot(geometry);
+    const district = row.district ?? before.district;
+    const code = before.code.startsWith(districtPrefix(district, outsideNan)) ? before.code
+      : reserveCode(plotCodeAllocator(reg.plots.map((plot) => plot.code)), district, outsideNan);
     const changed = !!row.geometry && JSON.stringify(row.geometry) !== JSON.stringify(before.geometry);
     const [plot] = await tx.update(plots).set({
       code, district: row.district, farmerId: row.farmerId, geometry,
@@ -123,7 +123,7 @@ export function updatePlot(db: Database, ctx: Mutation, id: unknown, input: unkn
     });
     const overlaps = await findOverlaps(tx, ctx.actor, geometry, plotId);
     await refreshDetection(tx, ctx);
-    return { plot: publicPlot(plot), overlaps, version: before.version + 1 };
+    return { plot: publicPlot(plot), overlaps, outsideNan, version: before.version + 1 };
   });
 }
 
@@ -145,8 +145,9 @@ export async function importPlots(db: Database, ctx: Mutation, input: unknown) {
       try {
         const value = featureSchema.parse(feature);
         const row = createSchema.parse({ ...value.properties, geometry: value.geometry });
-        farmerFor(reg, ctx.actor, row.farmerId);
-        return { index: index + 1, row, code: reserveCode(allocate, row.district) };
+        farmerFor(reg, row.farmerId);
+        const outsideNan = outsideNanPilot(row.geometry);
+        return { index: index + 1, row, code: reserveCode(allocate, row.district, outsideNan), outsideNan };
       } catch (error) {
         return { index: index + 1, error: error instanceof z.ZodError ? error.issues.map((issue) => {
           if (issue.code === "custom") return issue.message;
@@ -162,12 +163,12 @@ export async function importPlots(db: Database, ctx: Mutation, input: unknown) {
   };
   function summary(rows: ReturnType<typeof prepare>) {
     const errors = rows.flatMap((entry) => entry.error ? [{ row: entry.index, error: entry.error }] : []);
-    return { total: rows.length, valid: rows.length - errors.length, invalid: errors.length, errors };
+    return { total: rows.length, valid: rows.length - errors.length, invalid: errors.length, errors, outsideNan: rows.filter((row) => row.outsideNan).length };
   }
   if (mode === "preview") {
     const parsed = prepare(await registry(db, ctx.actor));
     return { ...summary(parsed), preview: parsed.slice(0, 50).map((entry) => ({
-      row: entry.index, code: entry.code, district: entry.row?.district, error: entry.error,
+      row: entry.index, code: entry.code, district: entry.row?.district, error: entry.error, warning: entry.outsideNan ? outsideNanWarning : undefined,
     })) };
   }
   return mutate(db, ctx, plotWriters, async (tx) => {
@@ -204,8 +205,8 @@ function publicPlot<T extends { forestixRef: string | null }>(row: T) {
 export async function listPlots(db: Reader, actor: SessionUser, input: unknown) {
   const query = plotQuery.parse(input);
   const seasonId = query.seasonId ?? (await activeSeason(db, actor, undefined))?.id;
-  const [reg, network, risks] = await Promise.all([
-    registry(db, actor), supplierNetwork(db, actor),
+  const [reg, risks] = await Promise.all([
+    registry(db, actor),
     db.selectDistinctOn([riskAssessments.plotId], { plotId: riskAssessments.plotId, level: riskAssessments.level, score: riskAssessments.score, reasons: riskAssessments.reasons })
       .from(riskAssessments).where(and(orgScope(riskAssessments.organizationId, actor),
         seasonId ? eq(riskAssessments.seasonId, seasonId) : undefined))
@@ -219,9 +220,9 @@ export async function listPlots(db: Reader, actor: SessionUser, input: unknown) 
   }));
   const rows = reg.plots.filter((row) => {
     const bounds = query.bbox;
-    return visiblePlot(row.farmer?.supplierId, network) && (!query.id || row.id === query.id)
+    return (!query.id || row.id === query.id)
       && (!query.farmerId || row.farmerId === query.farmerId)
-      && (!query.district || row.district.toLowerCase() === query.district.toLowerCase())
+      && (!query.district || matchesPlotDistrict(row, query.district))
       && (!query.eligibility || row.procurementEligibility === query.eligibility)
       && (!query.finalStatus || row.finalVerifiedStatus === query.finalStatus)
       && (!query.provenance || row.provenance === query.provenance)
@@ -245,7 +246,7 @@ export async function plotDetail(db: Reader, actor: SessionUser, id: unknown, in
   const { seasonId } = z.object({ seasonId: z.uuid().optional() }).parse(input);
   const plot = (await listPlots(db, actor, { id: plotId, seasonId })).items[0];
 
-  const [versions, modelRows, decisions, overlaps, source] = await Promise.all([
+  const [versions, modelRows, decisions, overlaps, source, [contact]] = await Promise.all([
     db.select().from(plotVersions).where(and(orgScope(plotVersions.organizationId, actor), eq(plotVersions.plotId, plotId))).orderBy(desc(plotVersions.version)),
     db.select().from(mlAnalysisResults)
       .where(and(orgScope(mlAnalysisResults.organizationId, actor), eq(mlAnalysisResults.plotId, plotId))).orderBy(desc(mlAnalysisResults.analyzedAt)),
@@ -254,6 +255,9 @@ export async function plotDetail(db: Reader, actor: SessionUser, id: unknown, in
     findOverlaps(db, actor, plot.geometry, plotId),
     canReadForestixRef(actor) ? db.select({ forestixRef: plots.forestixRef }).from(plots)
       .where(and(orgScope(plots.organizationId, actor), eq(plots.id, plotId))) : [],
+    db.select({ phone: farmers.phone, provenance: farmers.provenance }).from(farmers).where(and(
+      orgScope(farmers.organizationId, actor), eq(farmers.id, plot.farmerId), eq(farmers.provenance, "SYNTHETIC"),
+    )),
   ]);
   const history = versions.map((row) => {
     const attributes = row.attributes as Record<string, unknown>;
@@ -265,5 +269,6 @@ export async function plotDetail(db: Reader, actor: SessionUser, id: unknown, in
     void sourceFile;
     return row;
   });
-  return { plot, history, models, decisions, overlaps, modelReference: source[0]?.forestixRef ?? null };
+  return { plot, history, models, decisions, overlaps, outsideNan: outsideNanPilot(plot.geometry),
+    syntheticPhone: syntheticContactPhone(contact), modelReference: source[0]?.forestixRef ?? null };
 }

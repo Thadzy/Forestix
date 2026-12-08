@@ -86,12 +86,12 @@ export function assess(reg: Registry, data: Commerce, findings: Finding[],
         const pct = item.evidence.find((entry) => entry.kind === "PLOT" && entry.id === plot.id)?.details?.overlapPct;
         if (typeof pct === "number" && pct > maxOverlap) { maxOverlap = pct; overlapRef = evidenceRef; }
       }
-      if (item.type === "DUPLICATE_TRANSACTION") add("DUPLICATE_TXN", "พบเอกสารธุรกรรมที่อาจซ้ำ", evidenceRef);
+      if (item.type === "DUPLICATE_TRANSACTION" && related) add("DUPLICATE_TXN", "พบเอกสารธุรกรรมที่อาจซ้ำ", evidenceRef);
       if (item.type === "MASS_BALANCE_VIOLATION") {
         const lotId = item.relatedEntities.lotIds?.find((id) => linkedLots.has(id));
         if (lotId) add("LINKED_LOT_ISSUE", "ล็อตที่เชื่อมโยงมีรายการสมดุลมวลที่ต้องตรวจสอบ", "LOT:" + lotId);
       }
-      if (item.type === "MISSING_TRACEABILITY") add("MISSING_TRACE", "ข้อมูลแปลงหรือล็อตต้นทางขาดหาย", evidenceRef);
+      if (item.type === "MISSING_TRACEABILITY" && related) add("MISSING_TRACE", "ข้อมูลแปลงหรือล็อตต้นทางขาดหาย", evidenceRef);
     }
     if (maxOverlap > 20) add("OVERLAP_GT_20", "พื้นที่แปลงซ้อนเกินร้อยละ 20", overlapRef);
     else if (maxOverlap >= 5) add("OVERLAP_5_20", "พื้นที่แปลงซ้อนร้อยละ 5 ถึง 20", overlapRef);

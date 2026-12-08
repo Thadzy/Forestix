@@ -4,10 +4,11 @@ import type { PlotGeometry } from "../../shared/domain";
 import { listAnomalies, openStatuses } from "../anomaly/service";
 import { orgScope, type SessionUser } from "../auth/access";
 import { analysisJobs, auditLogs, users } from "../db/schema";
-import { kg, supplierNetwork, type Reader } from "../domain/context";
+import { kg, type Reader } from "../domain/context";
 import { commerce } from "../domain/data";
 import { procurement } from "../domain/policy";
 import { intersectsBounds, overlap, plotBounds } from "../geo/geometry";
+import { plotDistrictLabel } from "../geo/pilot";
 import { listQuotas } from "../quota/service";
 import { listRisk } from "../risk/service";
 import { netWeights } from "../trace/engine";
@@ -51,8 +52,8 @@ export function plotCentroid(geometry: PlotGeometry): [number, number] {
 }
 
 export function mapPlot(row: PlotRow): MapPlot {
-  const { id, code, district, areaRai, geometry, farmer, modelStatus, finalVerifiedStatus, procurementEligibility, risk, provenance } = row;
-  return { id, code, district, areaRai, geometry, farmer, modelStatus, finalVerifiedStatus, procurementEligibility,
+  const { id, code, areaRai, geometry, farmer, modelStatus, finalVerifiedStatus, procurementEligibility, risk, provenance } = row;
+  return { id, code, district: plotDistrictLabel(row), areaRai, geometry, farmer, modelStatus, finalVerifiedStatus, procurementEligibility,
     riskLevel: risk?.level ?? null, provenance, centroid: plotCentroid(geometry) };
 }
 
@@ -67,28 +68,28 @@ export function overlapLayer(plots: MapPlot[]): MapOverlap[] {
 
 export async function plotPanel(db: Reader, actor: SessionUser, id: string, seasonId?: string) {
   const detail = await plotDetail(db, actor, id, { seasonId });
-  const [quota, [job], policy] = await Promise.all([
+  const [quota, [job], policy, risk] = await Promise.all([
     seasonId ? listQuotas(db, actor, { seasonId, plotId: id, limit: 1 }).then(({ items }) => items[0]) : undefined,
     db.select({ id: analysisJobs.id, state: analysisJobs.state, attempt: analysisJobs.attempt, createdAt: analysisJobs.createdAt,
       completedAt: analysisJobs.completedAt, outcome: analysisJobs.outcome }).from(analysisJobs)
       .where(and(orgScope(analysisJobs.organizationId, actor), eq(analysisJobs.plotId, id)))
       .orderBy(desc(analysisJobs.createdAt), desc(analysisJobs.id)).limit(1),
     procurement(db, actor),
+    listRisk(db, actor, { seasonId, plotId: id, limit: 1 }),
   ]);
-  return { ...detail, quota, job, cutoffDate: policy.cutoff_date };
+  return { ...detail, quota, job, cutoffDate: policy.cutoff_date, assessment: risk.items[0] };
 }
 
 export async function detailedPlot(db: Reader, actor: SessionUser, id: string, seasonId?: string) {
   const panel = await plotPanel(db, actor, id, seasonId);
-  const [neighbours, risk, transactions, cases, review, actors] = await Promise.all([
+  const [neighbours, transactions, cases, review, actors] = await Promise.all([
     nearbyPlots(db, actor, panel.plot, seasonId),
-    listRisk(db, actor, { seasonId, plotId: id, limit: 1 }),
     listTransactions(db, actor, { seasonId, plotId: id, limit: 10 }),
     listAnomalies(db, actor, { seasonId, plotId: id, limit: 10 }),
     listAnomalies(db, actor, { seasonId, plotId: id, type: "MODEL_REVIEW_REQUIRED", limit: 10 }),
     actorNames(db, actor, [...panel.history.map((row) => row.changedBy), ...panel.decisions.flatMap((row) => [row.decidedBy, row.approvedBy])]),
   ]);
-  return { ...panel, neighbours, assessment: risk.items[0], transactions, cases, review, actors };
+  return { ...panel, neighbours, transactions, cases, review, actors };
 }
 
 async function nearbyPlots(db: Reader, actor: SessionUser, plot: PlotRow, seasonId?: string) {
@@ -108,24 +109,22 @@ async function actorNames(db: Reader, actor: SessionUser, ids: (string | null)[]
 
 const severityRank: Record<string, number> = { CRITICAL: 4, HIGH: 3, MEDIUM: 2, LOW: 1 };
 export async function overviewData(db: Reader, actor: SessionUser, seasonId?: string) {
-  const [plots, quotas, anomalies, review, network, activityCommerce] = await Promise.all([
+  const [plots, quotas, anomalies, review, activityCommerce] = await Promise.all([
     allRows((limit, offset) => listPlots(db, actor, { seasonId, limit, offset })),
     seasonId ? allRows((limit, offset) => listQuotas(db, actor, { seasonId, limit, offset })) : [],
     allRows((limit, offset) => listAnomalies(db, actor, { seasonId, limit, offset })),
     allRows((limit, offset) => listAnomalies(db, actor, { seasonId, type: "MODEL_REVIEW_REQUIRED", limit, offset })),
-    supplierNetwork(db, actor),
     seasonId ? commerce(db, actor, seasonId) : undefined,
   ]);
   const weights = activityCommerce ? netWeights(activityCommerce) : new Map<string, number>();
   const receivedKg = kg((activityCommerce?.transactions ?? []).reduce((sum, row) =>
-    row.type === "PURCHASE" && (!network || network.has(row.supplierId)) ? sum + (weights.get(row.id) ?? 0) : sum, 0));
+    row.type === "PURCHASE" ? sum + (weights.get(row.id) ?? 0) : sum, 0));
   const open = new Set<string>(openStatuses);
   const priority = anomalies.filter((row) => open.has(row.status))
     .sort((a, b) => severityRank[b.severity] - severityRank[a.severity] || +a.detectedAt - +b.detectedAt).slice(0, 10);
-  const auditScope = network ? and(eq(auditLogs.entity, "plots"), inArray(auditLogs.entityId, plots.map(({ id }) => id))) : undefined;
   const activity = await db.select({
     id: auditLogs.id, entity: auditLogs.entity, entityId: auditLogs.entityId, action: auditLogs.action, at: auditLogs.at, actorId: auditLogs.actorId,
-  }).from(auditLogs).where(and(orgScope(auditLogs.organizationId, actor), auditScope))
+  }).from(auditLogs).where(orgScope(auditLogs.organizationId, actor))
     .orderBy(desc(auditLogs.at), desc(auditLogs.id)).limit(15);
   const names = await actorNames(db, actor, [...priority.map((row) => row.assigneeId), ...activity.map((row) => row.actorId)]);
   return { plots: plots.map(mapPlot), quotas, receivedKg, anomalies: anomalies.length, priority, review: review.filter((row) => open.has(row.status)).length, activity, names };
