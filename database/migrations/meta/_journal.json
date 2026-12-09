@@ -57,6 +57,13 @@
       "when": 1796745692369,
       "tag": "0007_hesitant_excalibur",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796833450003,
+      "tag": "0008_stock_ledger_append_only",
+      "breakpoints": true
     }
   ]
 }

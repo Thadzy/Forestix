@@ -12,7 +12,7 @@ export const createSchema = z.object({
   type: z.enum(["PURCHASE", "TRANSFER", "INTAKE"]),
   seasonId: z.uuid(), supplierId: z.uuid(), counterpartyId: optionalId, sourcePlotId: optionalId,
   lotId: optionalId, targetLotId: optionalId, sourceLotId: optionalId, vehicleId: optionalId,
-  occurredAt: z.iso.datetime({ offset: true }), weightKg: nonzeroWeight.refine((value) => value > 0),
+  occurredAt: z.iso.datetime({ offset: true }), weightKg: nonzeroWeight.refine((value) => grams(value) > 0),
   moisturePct: z.number().min(0).max(100).refine((value) => Math.abs(value * 100 - Math.round(value * 100)) < 1e-7).optional(),
   externalRef: optionalRef, documentNumber: optionalRef, acknowledgeWarnings: z.boolean().default(false),
 });

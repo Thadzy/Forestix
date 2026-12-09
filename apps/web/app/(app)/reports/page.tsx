@@ -11,11 +11,11 @@ import { pageUser } from "@/server/auth/request";
 import { database } from "@/server/db/client";
 import { opsParams, parseFields } from "@/server/domain/page-params";
 import { activeSeason } from "@/server/domain/season";
-import { auditOptions, auditQuery, auditTrail } from "@/server/reports/service";
-import { people } from "@/server/review/read";
+import { auditOptions, auditQuery, auditTrail, summaryFields } from "@/server/reports/service";
+import { people, reviewCaseCounts } from "@/server/review/read";
 import { latestValidationPair, validationReaders } from "@/server/validation/service";
 import { roleLabels } from "@/shared/domain";
-import { dateTime, url } from "@/shared/monitoring";
+import { dateTime, quantity, url } from "@/shared/monitoring";
 
 export const metadata = { title: "รายงาน & Audit" };
 
@@ -33,6 +33,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
     tab === "validation" ? latestValidationPair(db, actor) : [],
   ]);
   const href = (path: string, more: Record<string, string | number | undefined> = {}) => url(path, { season: season?.code, ...more });
+  const cases = tab === "summary" && season ? await reviewCaseCounts(db, actor, season.id) : undefined;
   const choices = (key: "entity" | "action") => [...new Set(options.map((row) => row[key]))].sort()
     .map((value) => ({ label: value, value }));
 
@@ -47,7 +48,12 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
       <SectionHeader title="สรุปฤดูกาล" />
       {season ? <>
         <p>{season.name}</p>
+        {cases && <dl className="review-meta">
+          <div><dt>{summaryFields.openCases}</dt><dd className="mono">{quantity(cases.openCases)}</dd></div>
+          <div><dt>{summaryFields.openPlotCases}</dt><dd className="mono">{quantity(cases.openPlotCases)}</dd></div>
+        </dl>}
         <div className="work-actions">
+          <Link className="work-link" href={href("/review")}>ดูคิวตรวจสอบ</Link>
           <Button asChild><Link href={href("/reports/print")}>ดูก่อนพิมพ์</Link></Button>
           <Button asChild variant="outline"><a href={href("/api/reports/season")}>ดาวน์โหลด CSV</a></Button>
         </div>

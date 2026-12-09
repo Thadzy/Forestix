@@ -5,6 +5,7 @@ export const cutoff = "2020-12-31";
 export const offlineVersion = "a3dd914";
 export const predictionSource = "fixtures/forestix/predictions.json";
 export const adapterModeSchema = z.enum(adapterModes);
+export const importErrorCodes = ["INVALID_CSV_ROW", "INVALID_PREDICTION", "PLOT_ID_UNMATCHED_OR_DUPLICATE"] as const;
 
 const probability = z.number().min(0).max(1);
 export const predictionSchema = z.strictObject({

@@ -1,14 +1,22 @@
 import { roleCodes } from "../../shared/domain";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, inArray, isNotNull, ne } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, lte, ne } from "drizzle-orm";
+import { z } from "zod";
 import { anomalyTypes } from "../../shared/domain";
-import { findingKey, type AnomalyType } from "../anomaly/detectors";
-import { openStatuses, refreshDetection } from "../anomaly/service";
+import { detect, findingKey, type AnomalyType } from "../anomaly/detectors";
 import { orgScope, requireRole, type SessionUser } from "../auth/access";
 import { repoRoot, type Database } from "../db/client";
-import { anomalyCases, groundTruthLabels, validationRuns } from "../db/schema";
+import { groundTruthLabels, systemSettings, validationRuns } from "../db/schema";
 import { audit, mutate, ownedBy, type Mutation, type Reader } from "../domain/context";
+import { commerce, registry } from "../domain/data";
+import { procurement } from "../domain/policy";
+
+const syntheticGps = z.array(z.object({
+  vehicleId: z.uuid(), transactionId: z.uuid(), longitude: z.number().min(-180).max(180),
+  latitude: z.number().min(-90).max(90), district: z.string(),
+  bounds: z.tuple([z.number(), z.number(), z.number(), z.number()]).refine(([a, b, c, d]) => a < c && b < d),
+})).max(20_000);
 
 export const validationTargets = { precision: 0.7, recall: 0.8 };
 export type CaseKey = { type: AnomalyType; key: string };
@@ -45,15 +53,18 @@ export function gitRevision() {
 export function validateProduct(db: Database, ctx: Mutation, gitSha = gitRevision()) {
   return mutate(db, ctx, ["ADMIN"], async (tx) => {
     const { actor } = ctx;
-    await refreshDetection(tx, ctx);
-    const [predicted, labels] = await Promise.all([
-      tx.select({ type: anomalyCases.type, key: anomalyCases.dedupeKey }).from(anomalyCases).where(and(
-        orgScope(anomalyCases.organizationId, actor), inArray(anomalyCases.status, openStatuses), eq(anomalyCases.provenance, "SYNTHETIC"),
-        inArray(anomalyCases.type, anomalyTypes),
-      )),
+    const [reg, data, policy, [gpsSetting], labels] = await Promise.all([
+      registry(tx, actor), commerce(tx, actor), procurement(tx, actor),
+      tx.select({ value: systemSettings.value }).from(systemSettings).where(and(
+        orgScope(systemSettings.organizationId, actor), eq(systemSettings.key, "synthetic_vehicle_gps"),
+        eq(systemSettings.provenance, "SYNTHETIC"), lte(systemSettings.effectiveAt, new Date()),
+      )).orderBy(desc(systemSettings.version)).limit(1),
       tx.select().from(groundTruthLabels).where(and(orgScope(groundTruthLabels.organizationId, actor),
         eq(groundTruthLabels.provenance, "SYNTHETIC"), ne(groundTruthLabels.type, "ML_REFERENCE"))),
     ]);
+    const predicted = detect(reg, data, policy, syntheticGps.parse(gpsSetting?.value ?? []))
+      .flatMap(({ type, synthetic, subjects, seasonId }): CaseKey[] =>
+        synthetic && type !== "MODEL_REVIEW_REQUIRED" ? [{ type, key: findingKey(type, subjects, seasonId) }] : []);
     const expected = labels.flatMap((row): CaseKey[] => {
       if (row.type === "ML_REFERENCE") return [];
       const extra = row.expected as { otherPlotId?: string; farmerId?: string; farmerIds?: string[] };
@@ -65,10 +76,10 @@ export function validateProduct(db: Database, ctx: Mutation, gitSha = gitRevisio
       // A malformed legacy label remains a false negative and is never dropped from scoring.
       return [{ type: row.type, key: findingKey(row.type, ids.every(Boolean) ? ids as string[] : [row.id], row.seasonId) }];
     });
-    const value = compareCases(predicted.filter((row): row is CaseKey => row.type !== "MODEL_REVIEW_REQUIRED"), expected);
+    const value = compareCases(predicted, expected);
     const [run] = await tx.insert(validationRuns).values({
       ...ownedBy(ctx), provenance: "SYNTHETIC", gitSha,
-      dataset: "Current organization snapshot · open synthetic anomaly cases",
+      dataset: "Current organization snapshot · synthetic detector findings",
       metrics: value,
     }).returning();
     await audit(tx, ctx, "VALIDATE_PRODUCT", "validation_runs", run.id, run);

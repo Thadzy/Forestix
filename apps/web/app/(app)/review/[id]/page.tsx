@@ -37,10 +37,12 @@ export default async function CasePage({ params, searchParams }: {
   const model = data?.models[0];
   const modelEvidence = caseModelEvidence(row.evidence);
   const reviewModelStatus = modelEvidence ? data?.models.find(({ id }) => id === modelEvidence.id)?.modelStatus : plot?.modelStatus;
-  const legacyPending = !!row.confirmationProposedBy && !row.confirmedBy;
   const closed = !(openStatuses as readonly string[]).includes(row.status);
+  const legacyPending = !closed && !!row.confirmationProposedBy && !row.confirmedBy;
   const awaiting = !!decision && !decision.closedAt;
   const canWrite = hasRole(actor, operatorRoles);
+  const proposer = legacyPending ? row.confirmationProposedBy : awaiting ? decision.createdBy : null;
+  const canSendBack = actor.roles.includes("OFFICER") && !!proposer && proposer !== actor.id;
   const link = (path: string, query: Record<string, string | undefined> = {}) => url(path, { season: season?.code, ...query });
   const displayModel = decision ? decision.modelStatus : plot?.modelStatus;
   const modelDate = decision ? decision.modelAt : model?.analyzedAt;
@@ -60,7 +62,7 @@ export default async function CasePage({ params, searchParams }: {
     </div>
     <CaseWorkspace plotId={plot?.id} seasonId={seasonId}
       initial={imagery ? { before: imagery.beforeDate.slice(0, 7), after: imagery.afterDate.slice(0, 7) } : undefined}
-      controls={{ id, officers: item.officers, assigneeId: row.assigneeId, canWrite, awaiting, closed, legacyPending,
+      controls={{ id, officers: item.officers, assigneeId: row.assigneeId, canWrite, awaiting, closed, legacyPending, canSendBack,
         canClaim: actor.roles.includes("OFFICER"), canConfirm: canWrite && decision?.createdBy !== actor.id,
         lastVisit: visits[0]?.outcome, eligibility: affectsPlotEligibility(row.type) ? plot?.procurementEligibility : undefined,
         redModel: reviewModelStatus === "RED", existingPair: imagery }}

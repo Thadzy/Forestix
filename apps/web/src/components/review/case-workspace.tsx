@@ -3,11 +3,12 @@
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { BusyButton, ErrorState } from "@/components/monitoring/feedback";
-import { api, json, message } from "@/components/monitoring/api";
+import { api, json, message, UiError } from "@/components/monitoring/api";
 import { SectionHeader } from "@/components/monitoring/ui";
 import { SentinelComparison } from "@/components/monitoring/sentinel-comparison";
 import { OpsDialog, SelectField } from "@/components/operations/ui";
 import { Button } from "@/components/ui/button";
+import { sendBackCase } from "@/server/review/actions";
 import { day } from "@/shared/monitoring";
 import { optionsOf, uploadLimit } from "@/shared/operations";
 import { needsReviewConfirmation, outcomeLabels, type VisitOutcome } from "@/shared/review";
@@ -15,7 +16,7 @@ import { needsReviewConfirmation, outcomeLabels, type VisitOutcome } from "@/sha
 type Pair = { beforeId: string; afterId: string };
 type Controls = {
   id: string; officers: { id: string; name: string }[]; assigneeId: string | null; canClaim: boolean;
-  canWrite: boolean; canConfirm: boolean; awaiting: boolean; closed: boolean; lastVisit?: VisitOutcome;
+  canWrite: boolean; canConfirm: boolean; canSendBack: boolean; awaiting: boolean; closed: boolean; lastVisit?: VisitOutcome;
   eligibility?: string | null; redModel?: boolean; existingPair?: Pair; legacyPending: boolean;
 };
 
@@ -42,7 +43,8 @@ export function CaseWorkspace({ controls, plotId, seasonId, initial, evidence, h
         </details>}
       </div>
       <div className="detail-column review-actions">
-        <CaseControls key={controls.id + ":" + controls.awaiting + ":" + controls.closed} {...controls} imagery={pair ?? controls.existingPair} />
+        <CaseControls key={controls.id + ":" + controls.awaiting + ":" + controls.legacyPending + ":" + controls.closed}
+          {...controls} imagery={pair ?? controls.existingPair} />
         {history}
       </div>
     </div>
@@ -51,25 +53,26 @@ export function CaseWorkspace({ controls, plotId, seasonId, initial, evidence, h
 
 function CaseControls(props: Controls & { imagery?: Pair }) {
   const router = useRouter();
-  const { id, officers, assigneeId, canClaim, canWrite, canConfirm, awaiting, closed, lastVisit, eligibility, redModel, imagery, legacyPending } = props;
-  const [dialog, setDialog] = useState<"visit" | "close" | "confirm" | null>(null);
+  const { id, officers, assigneeId, canClaim, canWrite, canConfirm, canSendBack, awaiting, closed, lastVisit, eligibility, redModel, imagery, legacyPending } = props;
+  const [dialog, setDialog] = useState<"visit" | "close" | "confirm" | "send_back" | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
   const [outcome, setOutcome] = useState<VisitOutcome>(lastVisit ?? "INSUFFICIENT");
   const endpoint = "/api/review/" + id;
   const choices = optionsOf(outcomeLabels);
 
-  async function send(request: RequestInit, path = endpoint) {
+  async function submit(run: () => Promise<unknown>) {
     if (pending) return;
     setPending(true);
     setError(undefined);
     try {
-      await api(path, request);
+      await run();
       setDialog(null);
       router.refresh();
     } catch (error) { setError(message(error)); }
     finally { setPending(false); }
   }
+  const send = (request: RequestInit, path = endpoint) => submit(() => api(path, request));
   function open(next: typeof dialog) {
     setError(undefined);
     if (next === "close") setOutcome(lastVisit ?? "INSUFFICIENT");
@@ -99,10 +102,11 @@ function CaseControls(props: Controls & { imagery?: Pair }) {
 
   return <section className="work-panel detail-block">
     <SectionHeader title="จัดการเคส" />
-    {legacyPending ? <p className="muted">ผลตัดสินนี้รอยืนยันในศูนย์ Anomaly</p>
-      : awaiting ? <div className="work-actions">
-        {canConfirm ? <Button type="button" onClick={() => open("confirm")}>ยืนยันผลและปิดเคส</Button>
-          : <p className="muted">รอเจ้าหน้าที่อีกคนยืนยันผล</p>}
+    {legacyPending || awaiting ? <div className="work-actions">
+        {legacyPending ? <p className="muted">ผลตัดสินนี้รอยืนยันในศูนย์ Anomaly</p>
+          : canConfirm ? <Button type="button" onClick={() => open("confirm")}>ยืนยันผลและปิดเคส</Button>
+            : <p className="muted">รอเจ้าหน้าที่อีกคนยืนยันผล</p>}
+        {canSendBack && <Button type="button" variant="outline" onClick={() => open("send_back")}>ส่งกลับให้ตรวจเพิ่ม</Button>}
       </div> : <div className="work-form">
         <form className="review-assign" onSubmit={(event) => {
           event.preventDefault();
@@ -156,6 +160,24 @@ function CaseControls(props: Controls & { imagery?: Pair }) {
       description={eligibility ? "ระบบจะบันทึกชื่อผู้ยืนยันและใช้ผลตัดสินกับสิทธิ์รับซื้อของแปลง" : "ระบบจะบันทึกชื่อผู้ยืนยันและปิดเคส"}>
       {error && <ErrorState id="CONFIRM">{error}</ErrorState>}
       <BusyButton type="button" busy={pending} onClick={() => send(json("POST", { action: "confirm" }))}>ยืนยันและปิดเคส</BusyButton>
+    </OpsDialog>
+    <OpsDialog open={dialog === "send_back"} onClose={() => { if (!pending) open(null); }} title="ส่งกลับให้ตรวจเพิ่ม">
+      <form className="work-form" onSubmit={(event) => {
+        event.preventDefault();
+        const reason = String(new FormData(event.currentTarget).get("reason") ?? "").trim();
+        if (!reason) {
+          setError("กรอกเหตุผลก่อนส่ง");
+          return;
+        }
+        void submit(async () => {
+          const error = await sendBackCase(id, reason);
+          if (error) throw new UiError(error);
+        });
+      }}>
+        <label>เหตุผล<textarea className="field" name="reason" rows={4} maxLength={2000} required /></label>
+        {error && <ErrorState id="SEND-BACK">{error}</ErrorState>}
+        <BusyButton type="submit" busy={pending}>ส่งกลับ</BusyButton>
+      </form>
     </OpsDialog>
   </section>;
 }

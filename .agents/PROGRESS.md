@@ -29,3 +29,6 @@
 - 2026-12-09 Claude: B-09 e2e merged (15/15). R-AST review: R01/R03/R04 confirmed high bugs, fix batch pending Firm (Codex quota low).
 - 2026-12-10 Claude: A-10 merged (R01–R04). main ahead of production 00c3345 by B-09 + A-10; deploy #6 needs Firm approval.
 - 2026-12-10 Claude: Deploy #6 live (cba81ed): A-10 review fixes + B-09 e2e. Production e2e read-only 11 pass / 4 skip / 0 fail.
+- 2026-12-10 Claude: Forestix woodsense-web snapshot refreshed to main 179e3c4 (fast-forward push, redacted, secret-value check 0 hits); team status page updated for deploy #6.
+- 2026-12-10 Claude: B-11 + A-12 merged (R05–R11, R14, R15). Combined gate PASS. Deploy #7 approved; A-13 dispatched (migration 0008).
+- 2026-12-10 Claude: Deploy #7 live (2fa3286) incl. migration 0008 on Neon; production e2e 11/4/0.

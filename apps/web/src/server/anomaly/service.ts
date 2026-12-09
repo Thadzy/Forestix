@@ -145,6 +145,12 @@ export function resolveAnomaly(db: Database, ctx: Mutation, id: unknown, input: 
     const [row] = await tx.select().from(anomalyCases).where(where).for("update");
     if (!row) throw missing("ไม่พบรายการ Anomaly");
     if (row.status === payload.status) return row;
+    const needsConfirmation = row.type === "DEFORESTATION_RISK" && payload.status === "RESOLVED_CONFIRMED";
+    const pending = !!row.confirmationProposedBy && !row.confirmedBy;
+    const open = openStatuses.some((status) => status === row.status);
+    if (pending && open && !(needsConfirmation && payload.confirm)) {
+      throw conflict("เคสนี้รอเจ้าหน้าที่อีกคนยืนยัน");
+    }
     const [[decision], [visit]] = await Promise.all([
       tx.select({ id: caseDecisions.id }).from(caseDecisions).where(and(
         eq(caseDecisions.caseId, row.id), orgScope(caseDecisions.organizationId, ctx.actor))).limit(1),
@@ -161,10 +167,8 @@ export function resolveAnomaly(db: Database, ctx: Mutation, id: unknown, input: 
       RESOLVED_FALSE_POSITIVE: ["CLOSED"], RESOLVED_CONFIRMED: ["CLOSED"],
     };
     if (!allowed[row.status]?.includes(payload.status)) throw conflict("เปลี่ยนสถานะจากขั้นตอนนี้ไม่ได้");
-    const needsConfirmation = row.type === "DEFORESTATION_RISK" && payload.status === "RESOLVED_CONFIRMED";
     if (payload.confirm && !needsConfirmation) throw conflict("รายการนี้ไม่มีผลรอยืนยัน");
     if (needsConfirmation && !payload.confirm) {
-      if (row.confirmationProposedBy) throw conflict("เคสนี้รอเจ้าหน้าที่อีกคนยืนยัน");
       const [proposal] = await tx.update(anomalyCases).set({
         confirmationProposedBy: ctx.actor.id, confirmationReason: payload.reason, updatedAt: new Date(),
       }).where(where).returning();
@@ -185,6 +189,8 @@ export function resolveAnomaly(db: Database, ctx: Mutation, id: unknown, input: 
     }
     const [updated] = await tx.update(anomalyCases).set({
       status: payload.status, confirmedBy: needsConfirmation ? ctx.actor.id : undefined, updatedAt: new Date(),
+      confirmationProposedBy: pending && !open ? null : undefined,
+      confirmationReason: pending && !open ? null : undefined,
     }).where(where).returning();
     await audit(tx, ctx, "RESOLVE_ANOMALY", "anomaly_cases", row.id, { ...updated, reason: payload.reason }, row);
     await refreshDetection(tx, ctx, row.seasonId ?? undefined);

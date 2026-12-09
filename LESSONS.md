@@ -33,3 +33,5 @@
 
 - ทำ Playwright E2E ที่เขียนข้อมูลบน PGlite แยกซึ่ง reset และ seed ใหม่ทุกรอบ / อย่าใช้ฐานของ dev server ที่เปิดอยู่ เพราะเคสที่เคยถูกแก้ทำให้ผลทดสอบรอบถัดไปขึ้นกับข้อมูลเก่า
 - ทำ: smoke หลัง deploy ด้วย `E2E_BASE_URL=https://woodsense.vercel.app E2E_PASSWORD=<จาก .env.production.local ใน shell> npm run e2e` (remote read-only, ~1 นาที, ข้าม test เขียนข้อมูลเอง) แทนการเขียนสคริปต์ smoke ใหม่ทุกรอบ เพราะกินโควตา Codex น้อยกว่ามาก (deploy #6 ใช้ medium effort)
+- อย่ารัน `npm run e2e` ใน 2 worktree พร้อมกัน เพราะทุก worktree ใช้พอร์ต 3100 → ตัวที่สองล้มด้วย "port already used" (เกิด 2026-12-10 ตอน B-11 กับ A-12 รันพร้อมกัน) ทำ: รอให้ worker อีกตัวจบก่อน หรือเช็ก `netstat -ano | grep 3100`
+- ทำ: Claude ลบ `apps/web/.next` และ `.vercel/output` ใน a02 เองก่อนส่ง prompt deploy เพราะ Codex A ถูก tool policy บล็อก `Remove-Item -Recurse` (deploy #7 หยุดที่ขั้นนี้รอบแรก) · ถ้า `vercel deploy` ขึ้น `fetch failed` ให้ CLI ใช้ IPv4 สำหรับ api.vercel.com แล้วอัปโหลดซ้ำ (เช็ก alias ก่อนว่ายังอยู่รอบเดิม)

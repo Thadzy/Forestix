@@ -10,7 +10,7 @@ import { evidenceFiles, importJobs, mlAnalysisResults, plotVersions, plots } fro
 import { audit, invalid, mutate, ownedBy, type Mutation, type Reader } from "../domain/context";
 import { csvRows } from "../domain/ops-csv";
 import { sanitizeEvidence } from "../evidence/sanitize";
-import { cutoff, offlineVersion, predictionSchema, type Prediction } from "./contracts";
+import { cutoff, offlineVersion, predictionSchema, type importErrorCodes, type Prediction } from "./contracts";
 import { resultValues } from "./result";
 
 const modeSchema = z.enum(["preview", "commit"]);
@@ -78,13 +78,18 @@ export async function importForestix(db: Database, ctx: Mutation, data: FormData
     const reg = await reader.select({ id: plots.id, code: plots.code, ref: plots.forestixRef })
       .from(plots).where(orgScope(plots.organizationId, ctx.actor));
     const seen = new Set<string>();
-    const preview = rows.map(({ row, value, error }): ImportRow & { prediction?: Prediction; plotId?: string; svg?: string } => {
-      if (error) return { row, error };
+    const preview = rows.map(({ row, value, error }): ImportRow & {
+      errorCode?: (typeof importErrorCodes)[number]; prediction?: Prediction; plotId?: string; svg?: string;
+    } => {
+      if (error) return { row, error, errorCode: "INVALID_CSV_ROW" };
       const parsed = predictionSchema.safeParse(value);
-      if (!parsed.success) return { row, error: parsed.error.issues.map((issue) => issue.path.join(".") || "ผลวิเคราะห์").join(", ") + " ไม่ตรงกับ Forestix schema" };
+      if (!parsed.success) return { row, errorCode: "INVALID_PREDICTION",
+        error: parsed.error.issues.map((issue) => issue.path.join(".") || "ผลวิเคราะห์").join(", ") + " ไม่ตรงกับ Forestix schema" };
       const prediction = parsed.data;
       const matches = reg.filter((p) => p.ref === prediction.plot_id || p.code === prediction.plot_id);
-      if (matches.length !== 1 || seen.has(matches[0].id)) return { row, error: `Plot ID ${prediction.plot_id} ไม่พบหรือซ้ำ` };
+      if (matches.length !== 1 || seen.has(matches[0].id)) {
+        return { row, error: `Plot ID ${prediction.plot_id} ไม่พบหรือซ้ำ`, errorCode: "PLOT_ID_UNMATCHED_OR_DUPLICATE" };
+      }
       seen.add(matches[0].id);
       const svg = prediction.evidence_svg ? evidence.get(basename(prediction.evidence_svg)) : undefined;
       return { row, code: matches[0].code, label: prediction.model_status ?? "ข้อมูลไม่พอ", prediction, plotId: matches[0].id, svg,
@@ -123,11 +128,11 @@ export async function importForestix(db: Database, ctx: Mutation, data: FormData
         { plotId: entry.plotId, modelStatus: analysis.modelStatus, adapterMode: "OFFLINE", sourceFile: name });
       inserted++;
     }
-    const summary = { ...result, inserted };
+    const summary = { ...result, inserted, errors: preview.flatMap(({ row, errorCode }) => errorCode ? [{ row, code: errorCode }] : []) };
     const [job] = await tx.insert(importJobs).values({ ...ownedBy(ctx), kind: "FORESTIX_OFFLINE", state: "COMPLETED", sourceFile: name, summary }).returning();
     await audit(tx, ctx, "IMPORT_FORESTIX", "import_jobs", job.id, summary);
     if (inserted) await refreshDetection(tx, ctx);
-    return { ...summary, jobId: job.id };
+    return { ...result, inserted, jobId: job.id };
   });
 }
 

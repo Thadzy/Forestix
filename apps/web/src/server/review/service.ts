@@ -4,10 +4,11 @@ import { z } from "zod";
 import { affectsPlotEligibility, caseModelEvidence, needsReviewConfirmation, visitOutcomes, type VisitOutcome } from "../../shared/review";
 import { day } from "../../shared/monitoring";
 import { openStatuses, refreshDetection } from "../anomaly/service";
-import { accessiblePlot, operatorRoles, orgScope, requireDifferentConfirmer } from "../auth/access";
+import { accessiblePlot, operatorRoles, orgScope, requireDifferentConfirmer, requireRole } from "../auth/access";
 import type { Database, Transaction } from "../db/client";
 import { anomalyCases, caseDecisions, fieldVisits, investigations, mlAnalysisResults, plots, userRoles, users, yieldQuotas } from "../db/schema";
 import { audit, conflict, invalid, missing, mutate, ownedBy, type Mutation } from "../domain/context";
+import { RequestError } from "../http";
 import { imageryEvidence, imageryPair, savedImagery } from "../imagery/review-evidence";
 import { lockQuota, updateQuota } from "../quota/service";
 import { feedbackLabel } from "./feedback";
@@ -31,9 +32,10 @@ const decisionInput = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("close"), outcome: z.enum(visitOutcomes),
     reason: z.string().trim().max(notesLimit).optional(), imagery: imageryPair.optional() }),
   z.strictObject({ action: z.literal("confirm") }),
+  z.strictObject({ action: z.literal("send_back"), reason: z.string().trim().min(1).max(notesLimit) }),
 ]);
 
-function currentCase(db: Database, ctx: Mutation, id: unknown, run: (tx: Transaction, row: Case) => Promise<unknown>) {
+function currentCase(db: Database, ctx: Mutation, id: unknown, run: (tx: Transaction, row: Case) => Promise<unknown>, allowAnomalyProposal = false) {
   const caseId = z.uuid().parse(id);
   return mutate(db, ctx, operatorRoles, async (tx) => {
     const [row] = await tx.select().from(anomalyCases).where(and(
@@ -41,7 +43,9 @@ function currentCase(db: Database, ctx: Mutation, id: unknown, run: (tx: Transac
     )).for("update");
     if (!row) throw missing("ไม่พบเคส");
     if (!(openStatuses as readonly string[]).includes(row.status)) throw conflict("เคสนี้ปิดแล้ว");
-    if (row.confirmationProposedBy && !row.confirmedBy) throw conflict("มีผลตัดสินที่รอยืนยันในศูนย์ Anomaly");
+    if (!allowAnomalyProposal && row.confirmationProposedBy && !row.confirmedBy) {
+      throw conflict("มีผลตัดสินที่รอยืนยันในศูนย์ Anomaly");
+    }
     return run(tx, row);
   });
 }
@@ -174,6 +178,23 @@ async function finish(tx: Transaction, ctx: Mutation, row: Case, decision: Decis
 export function decideCase(db: Database, ctx: Mutation, id: unknown, input: unknown) {
   const body = decisionInput.parse(input);
   return currentCase(db, ctx, id, async (tx, row) => {
+    if (body.action === "send_back") {
+      requireRole(ctx.actor, ["OFFICER"]);
+      const existing = await pendingDecision(tx, ctx, row);
+      const anomalyProposal = row.confirmedBy ? null : row.confirmationProposedBy;
+      const proposer = existing ? (existing.closedAt ? null : existing.createdBy) : anomalyProposal;
+      if (!proposer) throw conflict("เคสนี้ไม่มีผลตัดสินที่รอยืนยัน");
+      if (proposer === ctx.actor.id) throw new RequestError(403, "ให้เจ้าหน้าที่อีกคนส่งเคสกลับ");
+      if (existing) await tx.delete(caseDecisions).where(eq(caseDecisions.id, existing.id));
+      const updated = await updateCase(tx, ctx, row, {
+        status: "IN_INVESTIGATION", confirmationProposedBy: null, confirmationReason: null,
+      });
+      await audit(tx, ctx, "SEND_BACK_REVIEW_DECISION", "anomaly_cases", row.id,
+        { status: updated.status, reason: body.reason }, existing ?? {
+          confirmationProposedBy: anomalyProposal, confirmationReason: row.confirmationReason, status: row.status,
+        });
+      return { awaitingConfirmation: false };
+    }
     const [existing, plot] = await Promise.all([
       pendingDecision(tx, ctx, row),
       row.plotId ? accessiblePlot(tx, ctx.actor, row.plotId) : undefined,
@@ -214,5 +235,5 @@ export function decideCase(db: Database, ctx: Mutation, id: unknown, input: unkn
       return { awaitingConfirmation: true };
     }
     return finish(tx, ctx, row, decision, plot, null, model?.status);
-  });
+  }, body.action === "send_back");
 }

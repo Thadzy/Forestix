@@ -4,7 +4,7 @@ import { refreshDetection } from "../anomaly/service";
 import { requireRole } from "../auth/access";
 import type { Database } from "../db/client";
 import { importJobs } from "../db/schema";
-import { audit, conflict, invalid, mutate, ownedBy, transactionWriters, type Mutation } from "../domain/context";
+import { audit, conflict, grams, invalid, mutate, ownedBy, transactionWriters, weightSql, type Mutation } from "../domain/context";
 import { RequestError } from "../http";
 import { advancePreview, insertTransaction, previewRow, transactionState } from "./service";
 
@@ -65,8 +65,8 @@ export async function importTransactions(db: Database, ctx: Mutation, input: unk
       && original.counterpartyId === (row.counterpartyId ?? null) && original.vehicleId === (row.vehicleId ?? null)
       && (original.moisturePct === null ? undefined : Number(original.moisturePct)) === row.moisturePct
       && (!row.lotId || original.lotId === row.lotId)
-      && (!row.sourceLotId || edge?.parentLotId === row.sourceLotId || original.id.startsWith("preview:"))
-      && (!row.targetLotId || edge?.childLotId === row.targetLotId || original.id.startsWith("preview:"));
+      && (!row.sourceLotId || edge?.parentLotId === row.sourceLotId)
+      && (!row.targetLotId || edge?.childLotId === row.targetLotId);
   }
   function errorAt(row: number, error: unknown): Result {
     if (error instanceof z.ZodError) return {
@@ -92,14 +92,24 @@ export async function importTransactions(db: Database, ctx: Mutation, input: unk
         const plan = planRow(state, entry);
         if (plan.existing) return { row: entry.line, status: "SKIPPED", code: plan.existing.code };
         const { row } = plan;
+        const id = "preview:" + entry.line;
+        const ownLotId = plan.lot?.id ?? id;
+        const weightKg = weightSql(grams(row.weightKg));
         advancePreview(state, plan, {
-          id: "preview:" + entry.line, organizationId: actor.organizationId, code: "row " + entry.line,
+          id, organizationId: actor.organizationId, code: "row " + entry.line,
           status: plan.peer ? "SUSPECTED_DUPLICATE" : "ACTIVE", createdAt: now, updatedAt: now, createdBy: actor.id,
-          provenance: "USER", occurredAt: new Date(row.occurredAt), weightKg: String(row.weightKg), type: row.type,
+          provenance: "USER", occurredAt: new Date(row.occurredAt), weightKg, type: row.type,
           seasonId: row.seasonId, supplierId: row.supplierId, counterpartyId: row.counterpartyId ?? null,
-          sourcePlotId: row.sourcePlotId ?? null, lotId: row.lotId ?? null, vehicleId: row.vehicleId ?? null,
+          sourcePlotId: row.sourcePlotId ?? null, lotId: ownLotId, vehicleId: row.vehicleId ?? null,
           documentHash: plan.hash, documentNumber: row.documentNumber ?? null, externalRef: plan.ref ?? null,
           refTransactionId: null, moisturePct: row.moisturePct?.toString() ?? null, reason: null, duplicateDecision: null, approvedBy: null,
+        });
+        const source = row.type === "TRANSFER" ? plan.lot : plan.sourceLot;
+        const target = row.type === "TRANSFER" ? plan.targetLot : plan.lot;
+        if (source) state.data.edges.push({
+          id, ...ownedBy(ctx), createdAt: now, updatedAt: now, transactionId: id,
+          parentLotId: source.id, childLotId: target?.id ?? id, quantityKg: weightKg,
+          kind: row.type === "INTAKE" ? "SPLIT" : source.holderId === (target?.holderId ?? row.counterpartyId) ? "MOVE" : "MERGE",
         });
         return { row: entry.line, status: "VALID", label: `${row.type} · ${row.externalRef} · ${row.weightKg} kg`, warnings: plan.warnings.map(({ transactionId, ...warning }) => ({
           ...warning, ...(transactionId && !transactionId.startsWith("preview:") ? { transactionId } : {}),

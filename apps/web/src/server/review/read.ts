@@ -31,16 +31,29 @@ export async function people(db: Reader, actor: SessionUser) {
 
 const dayMs = 86_400_000;
 
+function reviewCaseScope(actor: SessionUser, seasonId: string | undefined, includeClosed = false) {
+  return and(orgScope(anomalyCases.organizationId, actor),
+    seasonId ? or(isNull(anomalyCases.seasonId), eq(anomalyCases.seasonId, seasonId)) : undefined,
+    includeClosed ? undefined : inArray(anomalyCases.status, openStatuses),
+  );
+}
+
+export async function reviewCaseCounts(db: Reader, actor: SessionUser, seasonId: string) {
+  const cases = await db.select({ seasonId: anomalyCases.seasonId, type: anomalyCases.type, reasonCode: anomalyCases.reasonCode })
+    .from(anomalyCases).where(reviewCaseScope(actor, seasonId));
+  const open = cases.filter((row) => !legacyFinding(row));
+  const openCases = open.filter((row) => row.seasonId === seasonId).length;
+  return { openCases, openPlotCases: open.length - openCases };
+}
+
 export async function reviewQueue(db: Reader, actor: SessionUser, seasonId: string | undefined, input: unknown) {
   const query = queueInput.parse(input);
   const [cases, reg, risks, names] = await Promise.all([
     db.select({ row: anomalyCases, decisionId: caseDecisions.id }).from(anomalyCases)
       .leftJoin(caseDecisions, and(eq(caseDecisions.caseId, anomalyCases.id), orgScope(caseDecisions.organizationId, actor)))
-      .where(and(orgScope(anomalyCases.organizationId, actor),
-        seasonId ? or(isNull(anomalyCases.seasonId), eq(anomalyCases.seasonId, seasonId)) : undefined,
+      .where(and(reviewCaseScope(actor, seasonId, query.status === "CLOSED"),
         query.type ? eq(anomalyCases.type, query.type) : undefined,
         query.plotId ? eq(anomalyCases.plotId, query.plotId) : undefined,
-        query.status === "CLOSED" ? undefined : inArray(anomalyCases.status, openStatuses),
         query.assignee === "none" ? isNull(anomalyCases.assigneeId) :
           query.assignee ? eq(anomalyCases.assigneeId, query.assignee === "mine" ? actor.id : query.assignee) : undefined,
       )),

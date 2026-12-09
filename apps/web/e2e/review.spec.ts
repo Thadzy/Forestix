@@ -75,6 +75,33 @@ test.describe("local review", () => {
       expect(await selfConfirm.json()).toMatchObject({ error: "ต้องให้เจ้าหน้าที่อีกคนยืนยันรายการนี้" });
     });
 
+    await test.step("only the second officer can send back with a reason and reopen field visits", async () => {
+      const sendBack = page.getByRole("button", { name: "ส่งกลับให้ตรวจเพิ่ม", exact: true });
+      await expect(sendBack).toBeHidden();
+      await useAccount("monitor");
+      await openPage(page, path);
+      await expect(sendBack).toBeHidden();
+
+      await useAccount("officer2");
+      await openPage(page, path);
+      await sendBack.click();
+      const dialog = page.getByRole("dialog", { name: "ส่งกลับให้ตรวจเพิ่ม" });
+      const reason = dialog.getByLabel("เหตุผล");
+      await reason.fill("   ");
+      await dialog.getByRole("button", { name: "ส่งกลับ", exact: true }).click();
+      await expect(dialog.getByRole("alert")).toContainText("กรอกเหตุผลก่อนส่ง");
+      await reason.fill("ขอตรวจหลักฐานเพิ่ม");
+      await dialog.getByRole("button", { name: "ส่งกลับ", exact: true }).click();
+      await expect(page.getByRole("button", { name: "บันทึกลงพื้นที่", exact: true })).toBeVisible();
+
+      await useAccount("officer1");
+      const proposedAgain = await page.request.post(endpoint, {
+        headers: { Origin: baseURL, "Sec-Fetch-Site": "same-origin" },
+        data: { action: "close", outcome: "NO_ENCROACHMENT" },
+      });
+      expect(await proposedAgain.json()).toMatchObject({ awaitingConfirmation: true });
+    });
+
     await test.step("officer2 confirms and the case is CLOSED", async () => {
       await useAccount("officer2");
       await openPage(page, path);

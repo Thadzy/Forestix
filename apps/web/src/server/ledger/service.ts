@@ -4,7 +4,7 @@ import { orgScope, requireDifferentConfirmer, type SessionUser } from "../auth/a
 import type { Database, Transaction } from "../db/client";
 import { ledgerAdjustmentRequests, lots, stockLedger } from "../db/schema";
 import {
-  audit, conflict, grams, invalid, missing, mutate, ownedBy, page, pageQuery, permitsSupplierWrite,
+  audit, bangkokDate, conflict, grams, invalid, missing, mutate, ownedBy, page, pageQuery, permitsSupplierWrite,
   transactionWriters, uuidQuery, weightSql, type Mutation, type Reader,
 } from "../domain/context";
 import { commerce, indexById, posted, registry, type LedgerRow } from "../domain/data";
@@ -114,7 +114,8 @@ export function addLedgerEntry(db: Database, ctx: Mutation, input: unknown,
     }
     const season = (await registry(tx, actor)).seasons.find(({ id }) => id === lot.seasonId);
     const date = new Date(payload.occurredAt);
-    if (!season || date.toISOString().slice(0, 10) < season.startsOn || date.toISOString().slice(0, 10) > season.endsOn) {
+    const localDay = bangkokDate(date);
+    if (!season || localDay < season.startsOn || localDay > season.endsOn) {
       throw invalid("วันที่เคลื่อนไหวอยู่นอกฤดูกาล");
     }
     if (payload.movement === "ADJUSTMENT") {

@@ -7,7 +7,7 @@ import { orgScope, requireDifferentConfirmer, type SessionUser } from "../auth/a
 import type { Database, Transaction } from "../db/client";
 import { anomalyCases, factoryIntakes, lots, lotTransfers, transactions } from "../db/schema";
 import {
-  audit, conflict, detectionRoles, grams, invalid, kg, missing, mutate, ownedBy, page, pageQuery,
+  audit, bangkokDate, conflict, detectionRoles, grams, invalid, kg, missing, mutate, ownedBy, page, pageQuery,
   permitsSupplierWrite, transactionWriters, uuidQuery, weightSql, type Mutation, type Reader,
 } from "../domain/context";
 import { commerce, indexById, posted, registry, type TxnRow } from "../domain/data";
@@ -45,10 +45,7 @@ function validateCreate(state: State, actor: SessionUser, row: CreateTransaction
   if (!supplier || !season || counterpartyId && !counterparty || sourcePlotId && !plot || vehicleId && !state.vehicles.has(vehicleId)
     || lotId && !lot || sourceLotId && !sourceLot || targetLotId && !targetLot) throw missing("ไม่พบข้อมูลอ้างอิงของธุรกรรม");
   if ([lot, sourceLot, targetLot].some((item) => item && item.seasonId !== seasonId)) throw invalid("ล็อตอยู่คนละฤดูกาล");
-  // The same Thai-local date boundaries apply to every procurement entry point.
-
-  const localDay = new Date(+new Date(row.occurredAt) + 7 * 3_600_000).toISOString().slice(0, 10);
-
+  const localDay = bangkokDate(new Date(row.occurredAt));
   if (localDay < season.startsOn || localDay > season.endsOn) throw invalid("วันที่ธุรกรรมอยู่นอกฤดูกาล");
   if (lot && lot.holderId !== supplierId) throw invalid("ล็อตไม่อยู่กับผู้ค้าที่ระบุ");
   if (type === "PURCHASE") {

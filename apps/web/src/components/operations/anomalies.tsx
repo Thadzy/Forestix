@@ -84,10 +84,11 @@ function AnomalyDrawer({ row, plotPhone, season, canManage, actorId, onClose, on
       <EvidenceLinks row={row} season={season} />
       {row.investigationId && <a className="work-link" href={url("/review", { season, case: row.id, investigation: row.investigationId })}>เปิดการตรวจสอบ</a>}
       {open && hasProposal && <Notice warning>รอเจ้าหน้าที่อีกคนยืนยัน · {row.confirmationReason}</Notice>}
+      {open && mayConfirm && canManage && <a className="work-link" href={url("/review/" + row.id, { season })}>เปิดเคสในคิวตรวจสอบ</a>}
       {canManage && row.status === "RESOLVED_CONFIRMED" && <Button variant="outline" onClick={() => setMode("CLOSED")}>ปิดเคส</Button>}
       {canManage && open && <div className="ops-actions">
-        {!row.investigationId && <Button onClick={() => { setMode("IN_INVESTIGATION"); setError(""); }}>สร้างการตรวจสอบ</Button>}
-        <Button variant="outline" onClick={() => { setMode("RESOLVED_FALSE_POSITIVE"); setError(""); }}>ปิดเป็น false positive</Button>
+        {!hasProposal && !row.investigationId && <Button onClick={() => { setMode("IN_INVESTIGATION"); setError(""); }}>สร้างการตรวจสอบ</Button>}
+        {!hasProposal && <Button variant="outline" onClick={() => { setMode("RESOLVED_FALSE_POSITIVE"); setError(""); }}>ปิดเป็น false positive</Button>}
         {row.type === "DEFORESTATION_RISK" && (!hasProposal || mayConfirm) &&
           <Button variant="outline" onClick={() => { setMode("RESOLVED_CONFIRMED"); setError(""); }}>{actionText.RESOLVED_CONFIRMED}</Button>}
       </div>}

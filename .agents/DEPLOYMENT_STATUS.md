@@ -97,3 +97,15 @@
 - Claude check without login: health ok + db ok + version cba81ed, / 307, cron 401, /api/review/alerts 401.
 - A-11s smoke (Codex A, report _codex_out/A-11s-report.md): e2e suite in remote read-only mode against production — 11 PASS / 4 SKIP / 0 FAIL in 49 s (login 4 roles, unauth redirect + 401, officer1 all main pages no browser errors, /settings 403/403/200, monitor write controls hidden, alert bell). Skipped by design: logout (revokes the server session), two-person close + QA-24, QA-25, monitor POST 403 — these are covered locally (15/15) only.
 - Unverified on production: R01–R04 behaviour (needs write actions; covered by vitest + local e2e). Decisions recorded before A-10 are not recomputed.
+
+## Deploy #7 — approval + R-1 (2026-12-10)
+- Product Owner approval: Firm in chat 2026-12-10 "อนุมัติ deploy รอบ 7" (given while the combined gate was running; Claude deployed only after the gate passed).
+- Release candidate main @ 565b916 = cba81ed + B-11 + A-12. NEW migration 0008 (stock_ledger append-only trigger; ledger 8 → 9). R-1 = combined gate in ../WoodSense-rc2 (see G-B11 + G-A12): all PASS incl. e2e 15/15.
+- A-13 (Codex A): migrate Neon first, then prebuilt deploy.
+
+## A-13 deploy #7 (Codex A, 2026-12-10) — LIVE, accepted by Claude
+- First run stopped before any DB/Vercel step: Codex tool policy blocked `Remove-Item` of a02 build dirs. Claude removed apps/web/.next and .vercel/output in a02, then resumed.
+- Neon: migrate via unpooled URL, ledger 8 → 9 (0008_stock_ledger_append_only), trigger confirmed in pg_trigger (BEFORE UPDATE OR DELETE on public.stock_ledger). Counts unchanged before/after: users 4, plots 200, transactions 1000, stock_ledger 1256, anomaly_cases 174, case_decisions 1, field_visits 1, system_settings 3.
+- Vercel: dpl_[redacted] = 2fa3286, READY, aliased woodsense.vercel.app, 4 function bundles. One `fetch failed` on upload; CLI-only IPv4 for api.vercel.com fixed it (alias stayed on deploy #6 until then).
+- Claude check without login: health ok + db ok + version 2fa3286, / 307, cron 401, /api/reports/audit 401.
+- A-13s production e2e (read-only): 11 PASS / 4 SKIP / 0 FAIL in 44 s. Write-path tests (send back, R-fixes) covered locally only.

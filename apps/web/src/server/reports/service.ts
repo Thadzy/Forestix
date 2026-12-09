@@ -1,12 +1,13 @@
-import { and, count, desc, eq, gte, inArray, lt } from "drizzle-orm";
+import { and, count, desc, eq, gte, lt } from "drizzle-orm";
 import { z } from "zod";
-import { openStatuses } from "../anomaly/service";
-import { orgScope, type SessionUser } from "../auth/access";
-import { anomalyCases, auditLogs, organizations, users } from "../db/schema";
+import { canReadForestixRef, orgScope, type SessionUser } from "../auth/access";
+import { auditLogs, organizations, users } from "../db/schema";
 import { missing, pageQuery, type Reader } from "../domain/context";
 import { activeSeason } from "../domain/season";
+import { adapterModeSchema, importErrorCodes, predictionSchema } from "../forestix/contracts";
 import { listQuotas } from "../quota/service";
 import { overviewData } from "../plots/monitoring";
+import { reviewCaseCounts } from "../review/read";
 
 export const auditQuery = pageQuery.extend({
   actor: z.uuid().optional(), action: z.string().max(100).optional(), entity: z.string().max(100).optional(),
@@ -17,6 +18,17 @@ export const auditQuery = pageQuery.extend({
 function endOfDay(date: string) {
   return new Date(+new Date(date + "T00:00:00+07:00") + 86_400_000);
 }
+
+const forestixAuditPayloads = new Map<string, z.ZodType>([
+  ["IMPORT_FORESTIX", z.object({
+    total: z.number(), valid: z.number(), invalid: z.number(), warned: z.number(), inserted: z.number(),
+    errors: z.array(z.object({ row: z.number().int().positive(), code: z.enum(importErrorCodes).optional() })),
+  }).partial()],
+  ["IMPORT_FORESTIX_SVG", z.object({ plotId: z.uuid() })],
+  ["MODEL_RESULT_APPENDED", z.object({
+    jobId: z.uuid(), plotId: z.uuid(), modelStatus: predictionSchema.shape.model_status, adapterMode: adapterModeSchema,
+  }).partial()],
+]);
 
 export async function auditTrail(db: Reader, actor: SessionUser, input: unknown, exportAll = false) {
   const query = auditQuery.parse(input);
@@ -37,7 +49,12 @@ export async function auditTrail(db: Reader, actor: SessionUser, input: unknown,
     exportAll ? rows : rows.limit(query.limit).offset(query.offset),
     db.select({ count: count() }).from(auditLogs).where(where),
   ]);
-  return { items, total: total.count, offset: query.offset, limit: query.limit };
+  const visible = canReadForestixRef(actor) ? items : items.map((row) => {
+    const schema = forestixAuditPayloads.get(row.action);
+    if (!schema) return row;
+    return { ...row, before: schema.safeParse(row.before).data ?? null, after: schema.safeParse(row.after).data ?? null };
+  });
+  return { items: visible, total: total.count, offset: query.offset, limit: query.limit };
 }
 
 export function auditOptions(db: Reader, actor: SessionUser) {
@@ -47,22 +64,22 @@ export function auditOptions(db: Reader, actor: SessionUser) {
 
 export const summaryFields = {
   plots: "แปลงทั้งหมด", receivedKg: "ยอดรับซื้อสุทธิ (kg)", approvedKg: "โควตาอนุมัติ (kg)",
-  overQuotaPlots: "แปลงขายเกินเพดาน", pendingEligibilityPlotSeasons: "แปลงรอยืนยันสิทธิ์", openCases: "เคสเปิด",
+  overQuotaPlots: "แปลงขายเกินเพดาน", pendingEligibilityPlotSeasons: "แปลงรอยืนยันสิทธิ์",
+  openCases: "เคสเปิดในฤดูกาล", openPlotCases: "เคสเปิดระดับแปลง (ไม่ระบุฤดูกาล)",
 } as const;
 
 export async function seasonSummary(db: Reader, actor: SessionUser, code: string | undefined) {
   const season = await activeSeason(db, actor, code);
   if (!season || (code && season.code !== code)) throw missing("ไม่พบฤดูกาล");
-  const [summary, quotas, [cases], [org]] = await Promise.all([
+  const [summary, quotas, cases, [org]] = await Promise.all([
     overviewData(db, actor, season.id),
     listQuotas(db, actor, { seasonId: season.id, limit: 1 }),
-    db.select({ count: count() }).from(anomalyCases).where(and(orgScope(anomalyCases.organizationId, actor),
-      eq(anomalyCases.seasonId, season.id), inArray(anomalyCases.status, openStatuses))),
+    reviewCaseCounts(db, actor, season.id),
     db.select({ name: organizations.name }).from(organizations).where(eq(organizations.id, actor.organizationId)),
   ]);
   return { season, org: org.name, generatedAt: new Date(), values: {
     plots: summary.plots.length, receivedKg: summary.receivedKg, approvedKg: quotas.totals.approvedKg,
     overQuotaPlots: quotas.totals.overQuotaPlots, pendingEligibilityPlotSeasons: quotas.totals.pendingEligibilityPlotSeasons,
-    openCases: cases.count,
+    ...cases,
   } };
 }

@@ -55,6 +55,8 @@ export function page<T>(rows: T[], { limit, offset }: z.output<typeof pageQuery>
 export const grams = (kg: string | number) => Math.round(Number(kg) * 1_000);
 export const kg = (value: number) => value / 1_000;
 export const weightSql = (value: number) => kg(value).toFixed(3);
+const bangkokDay = new Intl.DateTimeFormat("sv-SE", { dateStyle: "short", timeZone: "Asia/Bangkok" });
+export const bangkokDate = (date: Date) => bangkokDay.format(date);
 export const missing = (message = "ไม่พบข้อมูล") => new RequestError(404, message);
 export const conflict = (message: string) => new RequestError(409, message);
 export const invalid = (message: string) => new RequestError(422, message);
