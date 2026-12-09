@@ -88,3 +88,14 @@ Applied _codex_out/unslop-plan.md on main: page subtitles removed (U3), dialog/d
 - Claude gate in worktree: typecheck ok, lint ok, 157/157 tests, validate PASS both seeds, `npm audit` (full tree) 0, build ok with APP_RELEASE_SHA → health route bundle contains the SHA.
 - Release version order: APP_RELEASE_SHA → VERCEL_GIT_COMMIT_SHA → git → "unavailable" (build time). Deploys must use local `vercel build` + `--prebuilt` or set APP_RELEASE_SHA.
 - Alert bell: first visit counts last 7 days only; shows "99+". Dev deps: vitest 4, overrides esbuild 0.25.12 / vite 7.3.8 (dev only).
+
+## G-GEM1 review (2026-12-09 02:55, Gemini high via aiorch sandbox --write, merged 36b7d5b) — PASS
+- Gemini analysed the review queue (server/review, components/review, shared/review, tests) and patched 3 UI issues: double submit while pending (case-workspace send/visit), stale alert poll restoring the badge after close (alerts.tsx), pager upper bound when offset ≥ total (pager.tsx). Claude reviewed the diff; typecheck ok, lint ok, 157/157 tests.
+- Gemini hypotheses checked by Claude: role gap on read functions — not real (all roles internal, org-scoped); ZodError on bad id — not real (page checks uuid, apiError maps ZodError → 400); plot investigationStatus set CLOSED while another case on the same plot is still open (service.ts finish) — REAL, minor → follow-up QA-24. Whitespace-only notes/reason pass browser validation then fail server-side — minor UX → QA-25.
+- Not in production yet (deploy #4 is a487c20).
+
+## G-B08 review (2026-12-09 ~11:00, branch b-08-qa24 c491495 by Codex B, reviewed by Claude Sonnet) — PASS
+- Gate in worktree: typecheck ok, lint ok, 158/158 tests (new regression test fails before fix), validate PASS both seeds, build ok from clean .next, npm audit --omit=dev 0.
+- Code: finish() no longer forces plots.investigationStatus = CLOSED; after closing the case it sets CLOSED only when NOT EXISTS other open cases (openStatuses, org-scoped) on the plot, in the same transaction after the plot row update (row lock). Closes QA-24.
+- QA-25: visit notes / close reason / policy reason trimmed client-side; whitespace-only shows ErrorState and sends no request (Codex Playwright check, not re-run by Claude).
+- Not in production yet (live a487c20). Pending for deploy #5: 36b7d5b (Gemini UI fixes) + this merge.

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray, notExists } from "drizzle-orm";
 import { z } from "zod";
 import { visitOutcomes, type VisitOutcome } from "../../shared/review";
 import { day } from "../../shared/monitoring";
@@ -132,13 +132,14 @@ async function finish(tx: Transaction, ctx: Mutation, row: Case, decision: Decis
   await updateCase(tx, ctx, row, { status: "CLOSED" });
 
   if (plot) {
+    const plotScope = and(eq(plots.id, plot.id), orgScope(plots.organizationId, ctx.actor));
     const eligibility = eligibilityFor(decision.outcome);
     const [updated] = await tx.update(plots).set({
       finalVerifiedStatus: eligibility === "ELIGIBLE" ? "VERIFIED_OK" : eligibility === "NOT_ELIGIBLE" ? "NOT_ELIGIBLE"
         : plot.finalVerifiedStatus === "PENDING" ? "INSUFFICIENT_DATA" : plot.finalVerifiedStatus,
       procurementEligibility: eligibility ?? plot.procurementEligibility,
-      investigationStatus: "CLOSED", updatedAt: closedAt,
-    }).where(and(eq(plots.id, plot.id), orgScope(plots.organizationId, ctx.actor))).returning();
+      updatedAt: closedAt,
+    }).where(plotScope).returning();
     if (plot.procurementEligibility !== updated.procurementEligibility || plot.finalVerifiedStatus !== updated.finalVerifiedStatus) {
       await audit(tx, ctx, "UPDATE_PLOT_ELIGIBILITY", "plots", plot.id,
         { caseId: row.id, eligibility: updated.procurementEligibility, final: updated.finalVerifiedStatus },
@@ -152,6 +153,13 @@ async function finish(tx: Transaction, ctx: Mutation, row: Case, decision: Decis
       for (const seasonId of seasonIds) await updateQuota(tx, ctx, await lockQuota(tx, ctx, updated, seasonId), 0);
       await refreshDetection(tx, ctx);
     }
+
+    // The preceding plot update holds its row lock, so simultaneous closes check in turn.
+    const openCases = tx.select({ id: anomalyCases.id }).from(anomalyCases).where(and(
+      eq(anomalyCases.plotId, plot.id), orgScope(anomalyCases.organizationId, ctx.actor),
+      inArray(anomalyCases.status, openStatuses),
+    ));
+    await tx.update(plots).set({ investigationStatus: "CLOSED" }).where(and(plotScope, notExists(openCases)));
   }
   const label = feedbackLabel(modelStatus, decision.outcome);
   await audit(tx, ctx, "CLOSE_REVIEW_CASE", "anomaly_cases", row.id, { status: "CLOSED", ...closed, label }, { status: row.status });

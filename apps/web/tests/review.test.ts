@@ -31,6 +31,7 @@ const two = session("Officer two", "OFFICER");
 const admin = session("Admin", "ADMIN");
 const monitor = session("Monitor", "MONITOR");
 const otherOrg = { ...one.actor, organizationId: randomUUID() };
+const farmerId = randomUUID();
 const plotId = randomUUID();
 const seasonId = randomUUID();
 const caseId = randomUUID();
@@ -46,8 +47,8 @@ beforeAll(async () => {
   await db.insert(userRoles).values([one, two, admin, monitor].map(({ actor }) => ({
     ...owned, userId: actor.id, role: actor.roles[0],
   })));
-  const [farmer] = await db.insert(farmers).values({ ...owned, code: "F-TEST", name: "Fixture" }).returning();
-  await db.insert(plots).values({ ...owned, id: plotId, farmerId: farmer.id, code: "PLT-0001", district: "mueang nan",
+  await db.insert(farmers).values({ ...owned, id: farmerId, code: "F-TEST", name: "Fixture" });
+  await db.insert(plots).values({ ...owned, id: plotId, farmerId, code: "PLT-0001", district: "mueang nan",
     forestixRef: "FX-test", areaRai: "10", minLng: "100", maxLng: "100.1", minLat: "18", maxLat: "18.1",
     geometry: { type: "Polygon", coordinates: [[[100, 18], [100.1, 18], [100.1, 18.1], [100, 18.1], [100, 18]]] },
     procurementEligibility: "ELIGIBLE", finalVerifiedStatus: "VERIFIED_OK",
@@ -113,6 +114,29 @@ it("closes with a written reason when there is no field visit and keeps eligibil
   await expect(decideCase(db, one, row.id, { action: "close", outcome: "INSUFFICIENT", reason: "ข้อมูลภาพไม่ครบ" }))
     .resolves.toMatchObject({ awaitingConfirmation: false, label: null });
   expect((await db.select().from(plots).where(eq(plots.id, plotId)))[0].procurementEligibility).toBe("NOT_ELIGIBLE");
+});
+
+it("keeps the plot investigation open until its last open case closes", async () => {
+  const [plot] = await db.insert(plots).values({ ...owned, farmerId, code: "PLT-MULTI-CASE", district: "mueang nan",
+    areaRai: "10", minLng: "101", maxLng: "101.1", minLat: "18", maxLat: "18.1",
+    geometry: { type: "Polygon", coordinates: [[[101, 18], [101.1, 18], [101.1, 18.1], [101, 18.1], [101, 18]]] },
+    investigationStatus: "IN_REVIEW",
+  }).returning();
+  const relatedCase = { ...owned, plotId: plot.id, seasonId, type: "MODEL_REVIEW_REQUIRED", severity: "MEDIUM",
+    reasonCode: "TEST", explanationTh: "ข้อมูลทดสอบ", detectedAt: new Date(), relatedEntities: { plotIds: [plot.id] }, evidence: [],
+  } as const;
+  const [first, second] = await db.insert(anomalyCases).values([
+    { ...relatedCase, code: "CASE-MULTI-1", dedupeKey: "MULTI-1", status: "NEW" },
+    { ...relatedCase, code: "CASE-MULTI-2", dedupeKey: "MULTI-2", status: "IN_INVESTIGATION" },
+  ]).returning();
+  const decision = { action: "close", outcome: "INSUFFICIENT", reason: "ข้อมูลภาพไม่ครบ" };
+  const plotStatus = () => db.select({ investigationStatus: plots.investigationStatus }).from(plots).where(eq(plots.id, plot.id));
+
+  await expect(decideCase(db, one, first.id, decision)).resolves.toMatchObject({ awaitingConfirmation: false });
+  await expect(plotStatus()).resolves.toEqual([{ investigationStatus: "IN_REVIEW" }]);
+
+  await expect(decideCase(db, one, second.id, decision)).resolves.toMatchObject({ awaitingConfirmation: false });
+  await expect(plotStatus()).resolves.toEqual([{ investigationStatus: "CLOSED" }]);
 });
 
 it("requires confirmation to restore eligibility and exports a confirmed false positive", async () => {

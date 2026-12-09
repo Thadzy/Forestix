@@ -62,3 +62,27 @@
 - Logged-in smoke + one two-person close dispatched to Codex B (A-05s).
 - A-05s logged-in smoke (Codex B, 02:22–02:24, report _codex_out/A-05s-report.md) — PASS, accepted by Claude: officer pages 200 with no JS errors; Sentinel-2 on case page 2 images; two-person close on CASE-0254f48f (NAN-PUA-0044, outcome NO_ENCROACHMENT, label FP): self-confirm 403, officer2 confirm 200, eligibility → รับซื้อได้, audit rows present; photo 200 image/png private no-store, bytes match; feedback CSV 200 with the row; monitor /settings + policy POST + visit POST → 403; admin /settings shows policy v1 900 kg/ไร่ NDVI 0.20 and 4 users; bell count 85. officer1 /settings 403 is by design (settingsRoles = ADMIN; Claude's prompt expected 200 by mistake).
 - Note: production demo data now has one closed test case (CASE-0254f48f) by design.
+
+## Deploy #4 — approval + R-1 (2026-12-09 ~02:50)
+- Product Owner approval: Firm in chat 2026-12-09 "อนุมัติ deploy รอบ 4" (B-06b release).
+- Release candidate main @ a487c20. R-1 by Claude in ../WoodSense-rc2 (`npm ci`): typecheck ok, lint ok, 157/157 tests, build ok, migrate + seed ok, validate PASS both seeds, npm audit 0. No new migration.
+- A-06 dispatched to Codex B (Codex A at 0% until 05:57): prebuilt deploy via WSL, no DB changes, short smoke.
+
+## A-06 deploy #4 (Codex B, 2026-12-09) — LIVE, accepted by Claude
+- Production dpl_[redacted] = a487c20, READY, aliased woodsense.vercel.app; prebuilt via WSL, 4 function bundles (cap 12). No DB changes.
+- Smoke (Codex B): / 307, health ok version a487c20, cron 401, officer1 /review 200, alerts count 84 (all within 7 days), monitor /settings 403. Claude re-check 10:33: health ok + version a487c20, / 307, cron 401.
+- Note: first build reused stale .next/cache → 62 bundles; Codex B moved artifacts to ../WoodSense-a06-build-backup-* and rebuilt clean (delete folder later). WSL DNS to Vercel API failed once; CLI-only IP pin with TLS verification kept.
+- Not in production: Gemini review fixes 36b7d5b (merged after a487c20).
+
+## Deploy #5 — approval + R-1 (2026-12-09 ~13:55)
+- Product Owner approval: Firm in chat 2026-12-09 "อนุมัติ" (answering "อนุมัติ deploy รอบ 5 ที่ SHA 00c3345 ไหมครับ?").
+- Release candidate main @ 00c3345 = a487c20 + Gemini UI fixes 36b7d5b + B-08 (QA-24 plot status stays open while other cases are open, QA-25 whitespace-only input blocked). No new migration (ledger stays 8).
+- R-1 by Claude in ../WoodSense-rc2 (`npm ci`): typecheck ok, lint ok, 158/158 tests, build ok (43 pages), migrate + seed ok, validate PASS both seeds (112/0/0), npm audit 0.
+- Incident: drive D: hit 0 bytes free during rc2 `npm ci` (ENOSPC). Freed regenerable build output only (.next in a03/b05/b06/b07/a02/rc2, node_modules in a03/b07/b06/rc2); D: now ~2.7 GB free. rc2 `.data` was rebuilt after the failed run. Main's local `.data/pglite` may also be damaged (npm run validate in main failed with "unreachable" while rc2 passed) — dev-only, not production.
+- A-07 (deploy, Codex B) and A-07s (logged-in smoke, Codex A) dispatched.
+
+## A-07 deploy #5 (Codex B, 2026-12-09) — LIVE, accepted by Claude
+- Production dpl_[redacted] = 00c3345, READY, aliased woodsense.vercel.app; prebuilt via WSL, 4 function bundles (cap 12). No DB changes. Claude re-check 14:07: health ok + db ok + version 00c3345, / 307, cron 401.
+- A-07s logged-in smoke (Codex A, report _codex_out/A-07s-report.md): PASS 5 / PARTIAL 1 / FAIL 0. officer1 pages 200 and /settings 403 (by design); bell 84, clears after visiting /review (Gemini fix); CASE-0254f48f CLOSED; QA-25 whitespace-only note and reason blocked with 0 write requests; monitor /settings, policy POST, visits POST all 403; admin /settings policy v1 + 4 users.
+- Unverified: QA-24 plot-level investigation_status is not shown in the UI (plot NAN-PUA-0044 lists CASE-0254f48f CLOSED and CASE-38a48827 NEW together; the fix itself is covered by the service test and code review only); "99+" display not seen in production data (84 items).
+- Housekeeping: drive D: was full during this deploy; ~../WoodSense-a06-build-backup-* (0.42 GB) still waits for Firm's delete confirmation.

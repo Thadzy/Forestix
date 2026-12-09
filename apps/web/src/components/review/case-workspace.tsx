@@ -60,6 +60,7 @@ function CaseControls(props: Controls & { imagery?: Pair }) {
   const choices = optionsOf(outcomeLabels);
 
   async function send(request: RequestInit, path = endpoint) {
+    if (pending) return;
     setPending(true);
     setError(undefined);
     try {
@@ -76,7 +77,14 @@ function CaseControls(props: Controls & { imagery?: Pair }) {
   }
   function visit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pending) return;
     const data = new FormData(event.currentTarget);
+    const notes = String(data.get("notes") ?? "").trim();
+    if (!notes) {
+      setError("กรอกบันทึกก่อนส่ง");
+      return;
+    }
+    data.set("notes", notes);
     const file = data.get("photo");
     if (file instanceof File && file.size > uploadLimit) {
       setError("รูปต้องมีขนาดไม่เกิน 4 MB");
@@ -126,7 +134,13 @@ function CaseControls(props: Controls & { imagery?: Pair }) {
     <OpsDialog open={dialog === "close"} onClose={() => { if (!pending) open(null); }} title="สรุปและปิดเคส">
       <form className="work-form" onSubmit={(event) => {
         event.preventDefault();
-        void send(json("POST", { action: "close", outcome, reason: new FormData(event.currentTarget).get("reason"), imagery }));
+        const enteredReason = String(new FormData(event.currentTarget).get("reason") ?? "");
+        const reason = enteredReason.trim();
+        if (!reason && (requiresReason || enteredReason)) {
+          setError("กรอกเหตุผลก่อนส่ง");
+          return;
+        }
+        void send(json("POST", { action: "close", outcome, reason, imagery }));
       }}>
         <SelectField label="ผลตัดสิน" choices={choices} value={outcome} onChange={(value) => setOutcome(value as VisitOutcome)} />
         <label>{requiresReason ? "เหตุผล" : "เหตุผลเพิ่มเติม"}<textarea className="field" name="reason" rows={4}

@@ -21,3 +21,6 @@
 - 2026-12-08 03:55 Claude: team status page updated (MVP online); Forestix woodsense-web snapshot refreshed (c4b36cd + redaction 93a357d). B-07 Sentinel-2 dispatched to Codex A (worktree ../WoodSense-b07, branch b-07-sentinel).
 - 2026-12-08 04:20 Claude: G-B07 PASS, merged Sentinel-2 before/after (c50461c). 04:35: B-06a (Codex A, WIP at quota end) verified + merged (80ebba9): cron GET, health version, synthetic phones, CSV codes, Thai district, audit 0. Next: B-05 (Codex B after 07:21); deploy #2 needs Firm approval (D-013 covered 310d6f1 only).
 - 2026-12-09 01:45 Claude: G-B05 PASS, merged B-05 (7133745): /review queue, field visit + two-person close, FP/FN CSV, /reports audit + season summary, /settings versioned policy, alerts. Local DB migrated (0007). Deploy #3 needs Firm approval; check Hobby 12-function limit first.
+- 2026-12-09 02:40 Claude: Firm approved force-push. Forestix woodsense-web rewritten to c3c5827 + 74f6eef (redacted snapshot of main 8adf565); c4b36cd and 93a357d no longer on the branch. GitHub may keep the old SHA reachable by direct link until GC.
+- 2026-12-09 ~11:00 Claude (Sonnet): G-B08 PASS, merged QA-24/QA-25 fixes. Next: ask Firm approval for deploy #5.
+- 2026-12-09: Deploy #5 live (00c3345): Gemini UI fixes + B-08 QA-24/25; smoke PASS 5 / PARTIAL 1 (QA-24 plot status not visible in UI).

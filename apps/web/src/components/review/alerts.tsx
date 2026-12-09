@@ -24,7 +24,7 @@ export function ReviewAlerts({ userId, season }: { userId: string; season: strin
     const refresh = () => {
       const since = window.localStorage.getItem(key);
       api<AlertFeed>(url("/api/review/alerts", { since })).then((result) => {
-        if (!current) return;
+        if (!current || window.localStorage.getItem(key) !== since) return;
         setData(result);
         setError(undefined);
       }).catch((error: unknown) => { if (current) setError(message(error)); });

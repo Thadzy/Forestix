@@ -2,7 +2,7 @@
 
 - **อ่าน Canva ที่แชร์แบบ canva.link:** เปิดด้วย built-in browser → `get_page_text` ได้แค่หน้าที่เปิดอยู่ (editor). ทำ: คลิก thumbnail หน้าที่ต้องการ (find "Page N") แล้วค่อย `get_page_text`; ผลใหญ่จะถูกเซฟเป็น JSON → `cp` ออกมาก่อนแล้วใช้ `python -I` แปลง (path ใน `.claude/projects/...` ยาวเกิน MAX_PATH ทำให้ python เปิดตรงไม่ได้)
 - ลิงก์ Product Requirements จริงคือ multi-design 19 หน้า; ส่วน "Firm" อยู่หน้า 19 (ไม่ใช่ 15)
-- **Google Doc ใหญ่:** `read_doc` เกินลิมิต → ไฟล์ JSON → cp แล้วแตก tabs/paragraph/table ด้วย python (สคริปต์ดู PROGRESS 2026-12-06) ได้ `reference/team_plan.txt`
+- **Google Doc ใหญ่:** `read_doc` เกินลิมิต → ไฟล์ JSON → cp แล้วแตก tabs/paragraph/table ด้วย python (สคริปต์ดู PROGRESS 2026-12-06) ได้ `reference/team_[redacted].txt`
 - **Codex บนเครื่องนี้:** ต้องใช้ `-s danger-full-access` (workspace-write ออก npm registry ไม่ได้); คุม scope ด้วย prompt + review diff
 - Forestix: schema จริงอยู่ที่ `data/train/pipeline_out/predictions.json`; logic สถานะที่ `src/forestix/decision.py`; quota ที่ `pipeline.py` (GREEN=area×900, RED=0, AMBER=null)
 
@@ -24,6 +24,8 @@
 - Hobby caps serverless functions per deployment at 12 (`exceeded_serverless_functions_per_deployment`). Before each deploy run `vercel build` locally and count functions; group API routes if close to the cap.
 - Deploy = local `vercel build` (Codex A ran it in WSL Ubuntu) + `vercel deploy --prebuilt --prod`: routes share one bundle (symlinks to login.func) so the Hobby 12-function cap is not hit, and the build sees .git so /api/health shows the SHA.
 - A full deploy + logged-in smoke burned Codex A from 79% to 0% of its 5 h quota → split: Codex A deploys (stop after alias), Codex B (or the other account) runs the logged-in smoke from a separate short prompt.
+- Before `vercel build` remove `apps/web/.next` (stale cache made 62 bundles, over the 12 cap); clean build = 4 bundles.
 - Smoke prompts: /settings is ADMIN-only (settingsRoles); expect 403 for OFFICER and MONITOR.
 - Vercel MCP connector has no access to team "Firm Impulse" (403 forbidden scope) → count functions / read deployments via Codex A (vercel CLI logged in), not the MCP.
 - `pg-connection-string` logs SSL-mode deprecation warnings as level error on Vercel: noise, not failures (check 5xx count instead).
+- ทำ: เช็กพื้นที่ว่างไดรฟ์ D: (`df -h /d`) ก่อน `npm ci`/build ใน worktree — อย่าปล่อยเต็ม เพราะ `npm ci` พัง ENOSPC และ PGlite ใน .data อาจเสีย ("unreachable") ลบได้เฉพาะ .next / node_modules ของ worktree ที่ merge แล้ว (สร้างใหม่ได้); หลัง R-1 ลบ node_modules ของ rc2 ทิ้งได้

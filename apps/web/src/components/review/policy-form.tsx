@@ -8,6 +8,8 @@ import { OpsDialog } from "@/components/operations/ui";
 import { Button } from "@/components/ui/button";
 import { dateTime, quantity } from "@/shared/monitoring";
 
+const reasonMinLength = 3;
+
 export function PolicyForm({ yieldCap, ndviThreshold }: { yieldCap: number; ndviThreshold: number }) {
   const router = useRouter();
   const [preview, setPreview] = useState<{ yieldCap: number; ndviThreshold: number; effectiveAt: string; reason: string }>();
@@ -30,11 +32,16 @@ export function PolicyForm({ yieldCap, ndviThreshold }: { yieldCap: number; ndvi
   return <>
     <form className="work-form review-policy-form" onSubmit={(event) => {
       event.preventDefault();
-      setError(undefined);
       const data = new FormData(event.currentTarget);
+      const reason = String(data.get("reason") ?? "").trim();
+      if (reason.length < reasonMinLength) {
+        setError(reason ? "กรอกเหตุผลอย่างน้อย 3 ตัวอักษร" : "กรอกเหตุผลก่อนส่ง");
+        return;
+      }
+      setError(undefined);
       setPreview({
         yieldCap: Number(data.get("yieldCap")), ndviThreshold: Number(data.get("ndviThreshold")),
-        effectiveAt: String(data.get("effectiveAt")) + ":00+07:00", reason: String(data.get("reason")).trim(),
+        effectiveAt: String(data.get("effectiveAt")) + ":00+07:00", reason,
       });
     }}>
       <div className="work-form-grid">
@@ -42,11 +49,16 @@ export function PolicyForm({ yieldCap, ndviThreshold }: { yieldCap: number; ndvi
         <label>เกณฑ์ NDVI ลดลง<input type="number" name="ndviThreshold" className="field" min="0.01" max="2" step="any" defaultValue={ndviThreshold} required /></label>
       </div>
       <label>เริ่มใช้ (เวลาไทย)<input type="datetime-local" name="effectiveAt" className="field" required /></label>
-      <label>เหตุผล<textarea name="reason" className="field" rows={3} minLength={3} maxLength={1000} required /></label>
+      <label>เหตุผล<textarea name="reason" className="field" rows={3} minLength={reasonMinLength} maxLength={1000} required /></label>
+      {!preview && error && <ErrorState id="POLICY">{error}</ErrorState>}
       <div className="work-actions"><Button type="submit">ตรวจการเปลี่ยนแปลง</Button></div>
       {saved !== undefined && <p role="status">บันทึกนโยบายรุ่น {saved} แล้ว</p>}
     </form>
-    <OpsDialog open={!!preview} onClose={() => { if (!busy) setPreview(undefined); }} title="ยืนยันนโยบายรุ่นใหม่">
+    <OpsDialog open={!!preview} onClose={() => {
+      if (busy) return;
+      setPreview(undefined);
+      setError(undefined);
+    }} title="ยืนยันนโยบายรุ่นใหม่">
       {preview && <div className="work-form">
         <p>ผลผลิตต่อไร่ (kg) จาก <strong>{quantity(yieldCap, 3)}</strong> เป็น <strong>{quantity(preview.yieldCap, 3)}</strong></p>
         <p>เกณฑ์ NDVI จาก <strong>{quantity(ndviThreshold, 4)}</strong> เป็น <strong>{quantity(preview.ndviThreshold, 4)}</strong></p>
