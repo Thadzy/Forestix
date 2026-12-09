@@ -99,3 +99,14 @@ Applied _codex_out/unslop-plan.md on main: page subtitles removed (U3), dialog/d
 - Code: finish() no longer forces plots.investigationStatus = CLOSED; after closing the case it sets CLOSED only when NOT EXISTS other open cases (openStatuses, org-scoped) on the plot, in the same transaction after the plot row update (row lock). Closes QA-24.
 - QA-25: visit notes / close reason / policy reason trimmed client-side; whitespace-only shows ErrorState and sends no request (Codex Playwright check, not re-run by Claude).
 - Not in production yet (live a487c20). Pending for deploy #5: 36b7d5b (Gemini UI fixes) + this merge.
+
+## G-B09 review (Playwright e2e, 2026-12-09) — PASS
+- Branch b-09-e2e (da972b6), test-only: playwright.config.ts + apps/web/e2e/* (auth, pages, roles, review, alerts), README section, 1 lesson. No app code changed.
+- Claude gate in ../WoodSense-b06: typecheck ok, lint ok, 158/158 vitest, `npm run e2e` 15/15 PASS (2.5 min, isolated .data/e2e on port 3100, random SEED_DEMO_PASSWORD), npm audit 0. Codex ran e2e twice: 15/15 both.
+- Remote mode (E2E_BASE_URL) skips write tests automatically; not yet run against production.
+- Code review R-AST (Codex B gpt-6.2-astra, read-only) logged in _codex_out/R-AST-review.md: 19 findings; Claude confirmed R01 (case close sets procurement eligibility for any case type), R03 (salesEligibility still INELIGIBLE on RED after confirmed FP), R04 (re-requested plot review leaves plot investigationStatus CLOSED). Others Unverified.
+
+## G-A10 review (R01–R04 fixes, 2026-12-10) — PASS
+- Branch a-10-review-fixes (ca882b3, Codex A). R01 plot eligibility changes only for MODEL_REVIEW_REQUIRED / DEFORESTATION_RISK closes; R02 decision references the case's MODEL_RESULT evidence (same plot + org), manual cases keep latest result; R03 RED is sellable only when ELIGIBLE + VERIFIED_OK + a closed, second-officer-confirmed NO_ENCROACHMENT decision for that same model result (same rule in preview, quota, detector); R04 new cases with plotId reopen plot investigationStatus in the same transaction (org-scoped, IN_REVIEW kept). No migration.
+- Claude gate in ../WoodSense-a03: typecheck ok, lint ok, 161/161 vitest (4 new tests fail on base per Codex), validate PASS both seeds 112/0/0 (fresh PGLITE_DATA_DIR; the old .data/pglite there fails with "unreachable"), npm audit 0, e2e 15/15 (3.1 min). Codex: clean build 43/43.
+- Read the service diff: org scope kept on every new query/update. Not retroactive: decisions recorded before this patch are not recomputed.

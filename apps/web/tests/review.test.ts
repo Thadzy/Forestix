@@ -5,18 +5,21 @@ import { migrateDatabase } from "../../../database/migrate";
 import type { Role } from "@/shared/domain";
 import { uploadLimit } from "@/shared/operations";
 import { createDatabase } from "@/server/db/client";
-import { anomalyCases, auditLogs, cropSeasons, farmers, mlAnalysisResults, organizations, plots, riskAssessments, roles, systemSettings, userRoles, users, yieldQuotas } from "@/server/db/schema";
+import { anomalyCases, auditLogs, cropSeasons, farmers, mlAnalysisResults, organizations, plots, riskAssessments, roles, suppliers, systemSettings, userRoles, users, yieldQuotas } from "@/server/db/schema";
+import { runDetection, listAnomalies } from "@/server/anomaly/service";
 import type { Mutation } from "@/server/domain/context";
 import { createPolicy, policyHistory, procurement } from "@/server/domain/policy";
 import { cacheKey, storeMonth } from "@/server/imagery/cache";
 import { plotGrid } from "@/server/imagery/grid";
 import { compareImagery, imageryQuery } from "@/server/imagery/service";
+import { requestPlotReview } from "@/server/plots/review";
 import { listQuotas } from "@/server/quota/service";
 import { alertFeed } from "@/server/review/alerts";
 import { feedbackLabel } from "@/server/review/feedback";
 import { visitPhoto } from "@/server/review/photo";
 import { modelFeedback, readPhoto } from "@/server/review/read";
 import { assignCase, decideCase, recordVisit } from "@/server/review/service";
+import { createTransaction, previewTransaction } from "@/server/transactions/service";
 
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL4sAAAAASUVORK5CYII=", "base64");
 const connection = createDatabase({ url: "", dataDir: "memory://" });
@@ -32,10 +35,13 @@ const admin = session("Admin", "ADMIN");
 const monitor = session("Monitor", "MONITOR");
 const otherOrg = { ...one.actor, organizationId: randomUUID() };
 const farmerId = randomUUID();
+const supplierId = randomUUID();
 const plotId = randomUUID();
 const seasonId = randomUUID();
 const caseId = randomUUID();
 const modelId = randomUUID();
+const purchase = { type: "PURCHASE", seasonId, supplierId, sourcePlotId: plotId,
+  occurredAt: "2025-06-01T00:00:00Z", weightKg: 100, documentNumber: "FP-PURCHASE" };
 
 beforeAll(async () => {
   await migrateDatabase(connection);
@@ -47,7 +53,8 @@ beforeAll(async () => {
   await db.insert(userRoles).values([one, two, admin, monitor].map(({ actor }) => ({
     ...owned, userId: actor.id, role: actor.roles[0],
   })));
-  await db.insert(farmers).values({ ...owned, id: farmerId, code: "F-TEST", name: "Fixture" });
+  await db.insert(suppliers).values({ ...owned, id: supplierId, code: "S-TEST", name: "Fixture", type: "COLLECTOR" });
+  await db.insert(farmers).values({ ...owned, id: farmerId, supplierId, code: "F-TEST", name: "Fixture" });
   await db.insert(plots).values({ ...owned, id: plotId, farmerId, code: "PLT-0001", district: "mueang nan",
     forestixRef: "FX-test", areaRai: "10", minLng: "100", maxLng: "100.1", minLat: "18", maxLat: "18.1",
     geometry: { type: "Polygon", coordinates: [[[100, 18], [100.1, 18], [100.1, 18.1], [100, 18.1], [100, 18]]] },
@@ -60,7 +67,7 @@ beforeAll(async () => {
     startsOn: "2025-01-01", endsOn: "2025-12-31" });
   await db.insert(anomalyCases).values({ ...owned, id: caseId, code: "CASE-TEST", dedupeKey: "TEST", plotId, seasonId,
     type: "MODEL_REVIEW_REQUIRED", severity: "MEDIUM", reasonCode: "TEST", explanationTh: "ข้อมูลทดสอบ",
-    detectedAt: new Date(), relatedEntities: { plotIds: [plotId] }, evidence: [],
+    detectedAt: new Date(), relatedEntities: { plotIds: [plotId] }, evidence: [{ kind: "MODEL_RESULT", id: modelId }],
   });
 });
 
@@ -81,21 +88,24 @@ it("keeps eligibility until a different officer confirms, stores the visit and e
   await expect(readPhoto(db, monitor.actor, visit.id)).resolves.toEqual({ bytes: png, contentType: "image/png" });
   await expect(readPhoto(db, otherOrg, visit.id)).rejects.toMatchObject({ status: 404 });
 
+  await db.insert(mlAnalysisResults).values({
+    ...owned, plotId, adapterMode: "MOCK", modelStatus: "RED", modelVersion: "later-model",
+    analyzedAt: new Date(Date.now() + 1000),
+  });
+  await expect.soft(previewTransaction(db, one.actor, purchase)).resolves.toMatchObject({
+    warnings: [expect.objectContaining({ code: "PLOT_NOT_ELIGIBLE" })],
+  });
   await expect(decideCase(db, one, caseId, { action: "close", outcome: "ENCROACHMENT" }))
     .resolves.toMatchObject({ awaitingConfirmation: true });
   await expect(decideCase(db, one, caseId, { action: "confirm" })).rejects.toMatchObject({ status: 403 });
   expect((await db.select().from(plots).where(eq(plots.id, plotId)))[0].procurementEligibility).toBe("ELIGIBLE");
   await expect(modelFeedback(db, one.actor)).resolves.toEqual([]);
 
-  await db.insert(mlAnalysisResults).values({
-    ...owned, plotId, adapterMode: "MOCK", modelStatus: "RED", modelVersion: "later-model",
-    analyzedAt: new Date(Date.now() + 1000),
-  });
-  await expect(decideCase(db, two, caseId, { action: "confirm" })).resolves.toMatchObject({ awaitingConfirmation: false, label: "FN" });
+  await expect.soft(decideCase(db, two, caseId, { action: "confirm" })).resolves.toMatchObject({ awaitingConfirmation: false, label: "FN" });
   expect((await db.select().from(plots).where(eq(plots.id, plotId)))[0].procurementEligibility).toBe("NOT_ELIGIBLE");
   expect(Number((await db.select().from(yieldQuotas).where(eq(yieldQuotas.plotId, plotId)))[0].approvedQuotaKg)).toBe(0);
   expect((await db.select().from(mlAnalysisResults).where(eq(mlAnalysisResults.id, modelId)))[0].modelStatus).toBe("GREEN");
-  await expect(modelFeedback(db, one.actor)).resolves.toMatchObject([{
+  await expect.soft(modelFeedback(db, one.actor)).resolves.toMatchObject([{
     plotCode: "PLT-0001", forestixRef: "FX-test", modelStatus: "GREEN", outcome: "ENCROACHMENT", label: "FN",
   }]);
   const audit = await db.select().from(auditLogs).where(eq(auditLogs.entityId, caseId));
@@ -153,6 +163,43 @@ it("requires confirmation to restore eligibility and exports a confirmed false p
   expect(feedback.find(({ caseId }) => caseId === row.code)).toMatchObject({ modelStatus: "RED", label: "FP" });
 });
 
+it("uses the confirmed RED false positive for purchases, quota and detection", async () => {
+  await expect.soft(previewTransaction(db, one.actor, purchase)).resolves.toMatchObject({ blocked: false, warnings: [] });
+  await createTransaction(db, one, { ...purchase, acknowledgeWarnings: true });
+  const quota = (await listQuotas(db, one.actor, { seasonId, plotId })).items[0];
+  expect.soft(quota).toMatchObject({ eligibility: "ELIGIBLE", consumedKg: 100, ineligibleSales: false });
+  const findings = await listAnomalies(db, one.actor, { type: "SALES_ON_INELIGIBLE_PLOT", plotId, seasonId });
+  expect(findings.items).toEqual([]);
+});
+
+it("reopens a plot investigation when a new case is requested or detected", async () => {
+  const [plot] = await db.insert(plots).values({
+    ...owned, farmerId, code: "PLT-REOPEN", district: "mueang nan", areaRai: "10",
+    minLng: "102", maxLng: "102.1", minLat: "18", maxLat: "18.1",
+    geometry: { type: "Polygon", coordinates: [[[102, 18], [102.1, 18], [102.1, 18.1], [102, 18.1], [102, 18]]] },
+  }).returning();
+  const request = () => requestPlotReview(db, one, { plotIds: [plot.id], seasonId, reason: "Fixture review" });
+  const close = (id: string) => decideCase(db, one, id, { action: "close", outcome: "INSUFFICIENT", reason: "Fixture decision" });
+  const status = () => db.select({ status: plots.investigationStatus }).from(plots).where(eq(plots.id, plot.id));
+  const first = await request();
+  await close(first.caseIds[0]);
+  await expect(status()).resolves.toEqual([{ status: "CLOSED" }]);
+
+  const second = await request();
+  expect(second.created).toBe(1);
+  await expect.soft(status()).resolves.toEqual([{ status: "OPEN" }]);
+  await close(second.caseIds[0]);
+  await expect(status()).resolves.toEqual([{ status: "CLOSED" }]);
+
+  await db.insert(mlAnalysisResults).values({
+    ...owned, plotId: plot.id, adapterMode: "MOCK", modelStatus: "RED", modelVersion: "detector-fixture",
+  });
+  await runDetection(db, one, {});
+  const detected = await listAnomalies(db, one.actor, { plotId: plot.id, type: "DEFORESTATION_RISK", status: "NEW" });
+  expect(detected.total).toBe(1);
+  await expect(status()).resolves.toEqual([{ status: "OPEN" }]);
+});
+
 it("creates audited immutable policy versions and selects them by effective time", async () => {
   const baseline = await procurement(db, admin.actor);
   const future = await createPolicy(db, admin, { yieldCap: 1200, ndviThreshold: 0.35, effectiveAt: "2099-01-01T00:00:00Z", reason: "future policy" });
@@ -182,6 +229,18 @@ it("creates audited immutable policy versions and selects them by effective time
   }
   const result = await compareImagery(db, plot, one.actor, imageryQuery.parse({ before: "2025-05", after: "2025-06", threshold: 0.1 }));
   expect(result).toMatchObject({ threshold: 0.25, change: { changed: 0 } });
+});
+
+it("keeps plot eligibility unchanged when officers close a duplicate transaction case", async () => {
+  const [row] = await db.insert(anomalyCases).values({
+    ...owned, code: "CASE-DUP", dedupeKey: "DUP", plotId, seasonId, type: "DUPLICATE_TRANSACTION",
+    severity: "MEDIUM", reasonCode: "TEST", explanationTh: "Duplicate transaction", detectedAt: new Date(),
+    relatedEntities: { plotIds: [plotId] }, evidence: [],
+  }).returning();
+  await decideCase(db, one, row.id, { action: "close", outcome: "ENCROACHMENT", reason: "Fixture decision" });
+  await expect(decideCase(db, two, row.id, { action: "confirm" })).resolves.toMatchObject({ awaitingConfirmation: false });
+  const [plot] = await db.select().from(plots).where(eq(plots.id, plotId));
+  expect(plot).toMatchObject({ procurementEligibility: "ELIGIBLE", finalVerifiedStatus: "VERIFIED_OK" });
 });
 
 it("limits first-visit alerts to recent cases and uses the full last-read window when provided", async () => {

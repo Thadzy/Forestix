@@ -2,7 +2,7 @@
 
 - **อ่าน Canva ที่แชร์แบบ canva.link:** เปิดด้วย built-in browser → `get_page_text` ได้แค่หน้าที่เปิดอยู่ (editor). ทำ: คลิก thumbnail หน้าที่ต้องการ (find "Page N") แล้วค่อย `get_page_text`; ผลใหญ่จะถูกเซฟเป็น JSON → `cp` ออกมาก่อนแล้วใช้ `python -I` แปลง (path ใน `.claude/projects/...` ยาวเกิน MAX_PATH ทำให้ python เปิดตรงไม่ได้)
 - ลิงก์ Product Requirements จริงคือ multi-design 19 หน้า; ส่วน "Firm" อยู่หน้า 19 (ไม่ใช่ 15)
-- **Google Doc ใหญ่:** `read_doc` เกินลิมิต → ไฟล์ JSON → cp แล้วแตก tabs/paragraph/table ด้วย python (สคริปต์ดู PROGRESS 2026-12-06) ได้ `reference/team_[redacted].txt`
+- **Google Doc ใหญ่:** `read_doc` เกินลิมิต → ไฟล์ JSON → cp แล้วแตก tabs/paragraph/table ด้วย python (สคริปต์ดู PROGRESS 2026-12-06) ได้ `reference/team_plan.txt`
 - **Codex บนเครื่องนี้:** ต้องใช้ `-s danger-full-access` (workspace-write ออก npm registry ไม่ได้); คุม scope ด้วย prompt + review diff
 - Forestix: schema จริงอยู่ที่ `data/train/pipeline_out/predictions.json`; logic สถานะที่ `src/forestix/decision.py`; quota ที่ `pipeline.py` (GREEN=area×900, RED=0, AMBER=null)
 
@@ -29,3 +29,7 @@
 - Vercel MCP connector has no access to team "Firm Impulse" (403 forbidden scope) → count functions / read deployments via Codex A (vercel CLI logged in), not the MCP.
 - `pg-connection-string` logs SSL-mode deprecation warnings as level error on Vercel: noise, not failures (check 5xx count instead).
 - ทำ: เช็กพื้นที่ว่างไดรฟ์ D: (`df -h /d`) ก่อน `npm ci`/build ใน worktree — อย่าปล่อยเต็ม เพราะ `npm ci` พัง ENOSPC และ PGlite ใน .data อาจเสีย ("unreachable") ลบได้เฉพาะ .next / node_modules ของ worktree ที่ merge แล้ว (สร้างใหม่ได้); หลัง R-1 ลบ node_modules ของ rc2 ทิ้งได้
+- ทำ: redact Vercel team ID ด้วย `team_[A-Za-z0-9]{20,}` เท่านั้น อย่าใช้ `team_[A-Za-z0-9]+` เพราะไปโดนชื่อไฟล์ `reference/team_plan.txt` ใน PROJECT_CONTEXT.md (snapshot 2026-12-09) → หลัง redact ให้ดู `git diff --cached` ไฟล์ที่ไม่น่าจะเปลี่ยนเสมอ
+
+- ทำ Playwright E2E ที่เขียนข้อมูลบน PGlite แยกซึ่ง reset และ seed ใหม่ทุกรอบ / อย่าใช้ฐานของ dev server ที่เปิดอยู่ เพราะเคสที่เคยถูกแก้ทำให้ผลทดสอบรอบถัดไปขึ้นกับข้อมูลเก่า
+- ทำ: smoke หลัง deploy ด้วย `E2E_BASE_URL=https://woodsense.vercel.app E2E_PASSWORD=<จาก .env.production.local ใน shell> npm run e2e` (remote read-only, ~1 นาที, ข้าม test เขียนข้อมูลเอง) แทนการเขียนสคริปต์ smoke ใหม่ทุกรอบ เพราะกินโควตา Codex น้อยกว่ามาก (deploy #6 ใช้ medium effort)

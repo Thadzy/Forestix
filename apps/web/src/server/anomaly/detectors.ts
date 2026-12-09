@@ -119,7 +119,7 @@ export function detect(reg: Registry, data: Commerce, policy: Awaited<ReturnType
     }
     if (ineligible) result.push({
       ...base, type: "SALES_ON_INELIGIBLE_PLOT", severity: "HIGH", reasonCode: "SALES_ON_INELIGIBLE_PLOT",
-      explanationTh: "พบยอดขายจากแปลงที่ไม่มีสิทธิ์รับซื้อหรือมีผลโมเดลล่าสุดเป็น RED",
+      explanationTh: "พบยอดขายจากแปลงที่ไม่มีสิทธิ์รับซื้อหรือมีผล RED ที่ยังไม่ได้รับการยืนยันว่าไม่บุกรุก",
     });
   }
 

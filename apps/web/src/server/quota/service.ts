@@ -17,8 +17,10 @@ export const quotaQuery = pageQuery.extend(uuidQuery.shape).extend({
   filter: z.literal("over").optional(),
 });
 export const pendingEligibilityLabel = "ยังไม่ยืนยันสิทธิ์";
-export function salesEligibility(plot: Pick<RegistryPlot, "procurementEligibility" | "model">) {
-  if (plot.model?.modelStatus === "RED" || plot.procurementEligibility === "NOT_ELIGIBLE"
+export function salesEligibility(plot: Pick<RegistryPlot, "procurementEligibility" | "finalVerifiedStatus" | "model">) {
+  const clearedRed = plot.procurementEligibility === "ELIGIBLE" && plot.finalVerifiedStatus === "VERIFIED_OK"
+    && plot.model?.confirmedFalsePositive;
+  if ((plot.model?.modelStatus === "RED" && !clearedRed) || plot.procurementEligibility === "NOT_ELIGIBLE"
     || plot.procurementEligibility === "SUSPENDED") return "INELIGIBLE";
   return plot.procurementEligibility === "PENDING_REVIEW" ? "PROVISIONAL" : "ELIGIBLE";
 }

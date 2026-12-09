@@ -18,7 +18,7 @@ import { detailedPlot } from "@/server/plots/monitoring";
 import { readCase } from "@/server/review/read";
 import { dateTime, percent, quantity, url } from "@/shared/monitoring";
 import { anomalyLabels } from "@/shared/operations";
-import { outcomeLabels } from "@/shared/review";
+import { affectsPlotEligibility, caseModelEvidence, outcomeLabels } from "@/shared/review";
 
 export const metadata = { title: "รายละเอียดเคส" };
 
@@ -35,6 +35,8 @@ export default async function CasePage({ params, searchParams }: {
   const data = row.plotId ? await detailedPlot(db, actor, row.plotId, seasonId).catch(optionalRecord) : undefined;
   const plot = data?.plot;
   const model = data?.models[0];
+  const modelEvidence = caseModelEvidence(row.evidence);
+  const reviewModelStatus = modelEvidence ? data?.models.find(({ id }) => id === modelEvidence.id)?.modelStatus : plot?.modelStatus;
   const legacyPending = !!row.confirmationProposedBy && !row.confirmedBy;
   const closed = !(openStatuses as readonly string[]).includes(row.status);
   const awaiting = !!decision && !decision.closedAt;
@@ -60,7 +62,8 @@ export default async function CasePage({ params, searchParams }: {
       initial={imagery ? { before: imagery.beforeDate.slice(0, 7), after: imagery.afterDate.slice(0, 7) } : undefined}
       controls={{ id, officers: item.officers, assigneeId: row.assigneeId, canWrite, awaiting, closed, legacyPending,
         canClaim: actor.roles.includes("OFFICER"), canConfirm: canWrite && decision?.createdBy !== actor.id,
-        lastVisit: visits[0]?.outcome, eligibility: plot?.procurementEligibility, existingPair: imagery }}
+        lastVisit: visits[0]?.outcome, eligibility: affectsPlotEligibility(row.type) ? plot?.procurementEligibility : undefined,
+        redModel: reviewModelStatus === "RED", existingPair: imagery }}
       evidence={<>
         <section className="work-panel detail-block">
           <SectionHeader title="เหตุที่เปิดเคส" />

@@ -24,3 +24,8 @@
 - 2026-12-09 02:40 Claude: Firm approved force-push. Forestix woodsense-web rewritten to c3c5827 + 74f6eef (redacted snapshot of main 8adf565); c4b36cd and 93a357d no longer on the branch. GitHub may keep the old SHA reachable by direct link until GC.
 - 2026-12-09 ~11:00 Claude (Sonnet): G-B08 PASS, merged QA-24/QA-25 fixes. Next: ask Firm approval for deploy #5.
 - 2026-12-09: Deploy #5 live (00c3345): Gemini UI fixes + B-08 QA-24/25; smoke PASS 5 / PARTIAL 1 (QA-24 plot status not visible in UI).
+- 2026-12-09 Claude: Forestix woodsense-web snapshot refreshed to main d7cb3db (c6ba1da, fast-forward push, redacted; leak grep + secret-value check 0 hits).
+- 2026-12-09 Claude: deleted ../WoodSense-a06-build-backup-fbb6b9ff (old .next / vercel output) on Firm's approval in chat ("ลบได้").
+- 2026-12-09 Claude: B-09 e2e merged (15/15). R-AST review: R01/R03/R04 confirmed high bugs, fix batch pending Firm (Codex quota low).
+- 2026-12-10 Claude: A-10 merged (R01–R04). main ahead of production 00c3345 by B-09 + A-10; deploy #6 needs Firm approval.
+- 2026-12-10 Claude: Deploy #6 live (cba81ed): A-10 review fixes + B-09 e2e. Production e2e read-only 11 pass / 4 skip / 0 fail.

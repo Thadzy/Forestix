@@ -14,6 +14,7 @@
     "typecheck": "npm run typecheck -w @woodsense/web",
     "lint": "eslint --config apps/web/eslint.config.mjs apps/web database --max-warnings 0",
     "test": "npm run test -w @woodsense/web",
+    "e2e": "npm run e2e -w @woodsense/web --",
     "build": "npm run build -w @woodsense/web",
     "db:generate": "npm run db:generate -w @woodsense/web",
     "db:migrate": "npm run db:migrate -w @woodsense/web",

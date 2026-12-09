@@ -86,3 +86,14 @@
 - A-07s logged-in smoke (Codex A, report _codex_out/A-07s-report.md): PASS 5 / PARTIAL 1 / FAIL 0. officer1 pages 200 and /settings 403 (by design); bell 84, clears after visiting /review (Gemini fix); CASE-0254f48f CLOSED; QA-25 whitespace-only note and reason blocked with 0 write requests; monitor /settings, policy POST, visits POST all 403; admin /settings policy v1 + 4 users.
 - Unverified: QA-24 plot-level investigation_status is not shown in the UI (plot NAN-PUA-0044 lists CASE-0254f48f CLOSED and CASE-38a48827 NEW together; the fix itself is covered by the service test and code review only); "99+" display not seen in production data (84 items).
 - Housekeeping: drive D: was full during this deploy; ~../WoodSense-a06-build-backup-* (0.42 GB) still waits for Firm's delete confirmation.
+
+## Deploy #6 — approval (2026-12-10)
+- Product Owner approval: Firm in chat 2026-12-10 "อนุมัติ deploy" (answering "อนุมัติ deploy รอบ 6 ที่ SHA cba81ed ไหมครับ?").
+- Release candidate main @ cba81ed = 00c3345 + B-09 (Playwright e2e, test-only) + A-10 (review fixes R01–R04). No new migration.
+- R-1 PASS (Claude, ../WoodSense-rc2 @ cba81ed, npm ci): typecheck ok, lint ok, 161/161 tests, build ok (43 pages), migrate + seed ok, validate PASS both seeds 112/0/0, npm audit 0. A-11 (deploy) dispatched.
+
+## A-11 deploy #6 (Codex B, 2026-12-10) — LIVE, accepted by Claude
+- Production dpl_[redacted] = cba81ed, READY, aliased woodsense.vercel.app; prebuilt via WSL, 4 function bundles (cap 12). No DB changes.
+- Claude check without login: health ok + db ok + version cba81ed, / 307, cron 401, /api/review/alerts 401.
+- A-11s smoke (Codex A, report _codex_out/A-11s-report.md): e2e suite in remote read-only mode against production — 11 PASS / 4 SKIP / 0 FAIL in 49 s (login 4 roles, unauth redirect + 401, officer1 all main pages no browser errors, /settings 403/403/200, monitor write controls hidden, alert bell). Skipped by design: logout (revokes the server session), two-person close + QA-24, QA-25, monitor POST 403 — these are covered locally (15/15) only.
+- Unverified on production: R01–R04 behaviour (needs write actions; covered by vitest + local e2e). Decisions recorded before A-10 are not recomputed.

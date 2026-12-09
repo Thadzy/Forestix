@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
-import { openStatuses } from "../anomaly/service";
+import { openPlotInvestigations, openStatuses } from "../anomaly/service";
 import { orgScope } from "../auth/access";
 import type { Database } from "../db/client";
 import { anomalyCases } from "../db/schema";
@@ -41,7 +41,10 @@ export function requestPlotReview(db: Database, ctx: Mutation, input: unknown) {
         evidence: [{ kind: "PLOT", id: plot.id }, ...(signal ? [{ kind: "SENTINEL_2", ...signal }] : [])],
       };
     });
-    if (values.length) await tx.insert(anomalyCases).values(values);
+    if (values.length) {
+      await tx.insert(anomalyCases).values(values);
+      await openPlotInvestigations(tx, ctx, values.map(({ plotId }) => plotId));
+    }
     for (const row of values) await audit(tx, ctx, "REQUEST_PLOT_REVIEW", "anomaly_cases", row.id, row);
     return { created: values.length, existing: already.size, caseIds: [...values, ...open].map(({ id }) => id) };
   });

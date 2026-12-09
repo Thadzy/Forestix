@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, notExists } from "drizzle-orm";
 import { z } from "zod";
-import { visitOutcomes, type VisitOutcome } from "../../shared/review";
+import { affectsPlotEligibility, caseModelEvidence, needsReviewConfirmation, visitOutcomes, type VisitOutcome } from "../../shared/review";
 import { day } from "../../shared/monitoring";
 import { openStatuses, refreshDetection } from "../anomaly/service";
 import { accessiblePlot, operatorRoles, orgScope, requireDifferentConfirmer } from "../auth/access";
@@ -133,24 +133,29 @@ async function finish(tx: Transaction, ctx: Mutation, row: Case, decision: Decis
 
   if (plot) {
     const plotScope = and(eq(plots.id, plot.id), orgScope(plots.organizationId, ctx.actor));
-    const eligibility = eligibilityFor(decision.outcome);
+    const applies = affectsPlotEligibility(row.type);
+    const eligibility = applies ? eligibilityFor(decision.outcome) : null;
     const [updated] = await tx.update(plots).set({
-      finalVerifiedStatus: eligibility === "ELIGIBLE" ? "VERIFIED_OK" : eligibility === "NOT_ELIGIBLE" ? "NOT_ELIGIBLE"
-        : plot.finalVerifiedStatus === "PENDING" ? "INSUFFICIENT_DATA" : plot.finalVerifiedStatus,
-      procurementEligibility: eligibility ?? plot.procurementEligibility,
+      finalVerifiedStatus: !applies ? undefined : eligibility === "ELIGIBLE" ? "VERIFIED_OK"
+        : eligibility === "NOT_ELIGIBLE" ? "NOT_ELIGIBLE"
+        : plot.finalVerifiedStatus === "PENDING" ? "INSUFFICIENT_DATA" : undefined,
+      procurementEligibility: eligibility ?? undefined,
       updatedAt: closedAt,
     }).where(plotScope).returning();
-    if (plot.procurementEligibility !== updated.procurementEligibility || plot.finalVerifiedStatus !== updated.finalVerifiedStatus) {
+    const eligibilityChanged = applies && plot.procurementEligibility !== updated.procurementEligibility;
+    if (applies && (eligibilityChanged || plot.finalVerifiedStatus !== updated.finalVerifiedStatus)) {
       await audit(tx, ctx, "UPDATE_PLOT_ELIGIBILITY", "plots", plot.id,
         { caseId: row.id, eligibility: updated.procurementEligibility, final: updated.finalVerifiedStatus },
         { eligibility: plot.procurementEligibility, final: plot.finalVerifiedStatus });
     }
-    if (plot.procurementEligibility !== updated.procurementEligibility) {
+    if (eligibilityChanged) {
       const quotas = await tx.select({ seasonId: yieldQuotas.seasonId }).from(yieldQuotas)
         .where(and(eq(yieldQuotas.plotId, plot.id), orgScope(yieldQuotas.organizationId, ctx.actor)));
       const seasonIds = new Set(quotas.map(({ seasonId }) => seasonId));
       if (row.seasonId) seasonIds.add(row.seasonId);
       for (const seasonId of seasonIds) await updateQuota(tx, ctx, await lockQuota(tx, ctx, updated, seasonId), 0);
+    }
+    if (eligibilityChanged || (confirmedBy && modelStatus === "RED" && eligibility === "ELIGIBLE")) {
       await refreshDetection(tx, ctx);
     }
 
@@ -176,15 +181,19 @@ export function decideCase(db: Database, ctx: Mutation, id: unknown, input: unkn
     if (body.action === "confirm") {
       if (!existing || existing.closedAt) throw conflict("เคสนี้ไม่มีผลตัดสินที่รอยืนยัน");
       requireDifferentConfirmer(ctx.actor, existing.createdBy);
-      const [model] = existing.modelResultId ? await tx.select({ status: mlAnalysisResults.modelStatus }).from(mlAnalysisResults)
-        .where(and(eq(mlAnalysisResults.id, existing.modelResultId), orgScope(mlAnalysisResults.organizationId, ctx.actor))) : [];
+      const [model] = existing.modelResultId && plot ? await tx.select({ status: mlAnalysisResults.modelStatus }).from(mlAnalysisResults)
+        .where(and(eq(mlAnalysisResults.id, existing.modelResultId), eq(mlAnalysisResults.plotId, plot.id),
+          orgScope(mlAnalysisResults.organizationId, ctx.actor))) : [];
       return finish(tx, ctx, row, existing, plot, ctx.actor.id, model?.status);
     }
     if (existing) throw conflict("เคสนี้รอเจ้าหน้าที่อีกคนยืนยัน");
+    const modelEvidence = caseModelEvidence(row.evidence);
+    const evidenceId = z.uuid().safeParse(modelEvidence?.id).data;
     const [visits, models, imagery] = await Promise.all([
       caseVisits(tx, ctx, row),
-      plot ? tx.select({ id: mlAnalysisResults.id, status: mlAnalysisResults.modelStatus }).from(mlAnalysisResults)
-        .where(and(eq(mlAnalysisResults.plotId, plot.id), orgScope(mlAnalysisResults.organizationId, ctx.actor)))
+      plot && (!modelEvidence || evidenceId) ? tx.select({ id: mlAnalysisResults.id, status: mlAnalysisResults.modelStatus }).from(mlAnalysisResults)
+        .where(and(eq(mlAnalysisResults.plotId, plot.id), orgScope(mlAnalysisResults.organizationId, ctx.actor),
+          evidenceId ? eq(mlAnalysisResults.id, evidenceId) : undefined))
         .orderBy(desc(mlAnalysisResults.analyzedAt), desc(mlAnalysisResults.createdAt), desc(mlAnalysisResults.id)).limit(1) : [],
       plot && body.imagery ? imageryEvidence(tx, plot, body.imagery) : savedImagery(row.evidence),
     ]);
@@ -199,8 +208,8 @@ export function decideCase(db: Database, ctx: Mutation, id: unknown, input: unkn
       imageryBefore: imagery?.beforeDate, imageryAfter: imagery?.afterDate,
     }).returning();
     await audit(tx, ctx, "RECORD_REVIEW_DECISION", "anomaly_cases", row.id, decision);
-    const target = eligibilityFor(body.outcome);
-    if (body.outcome === "ENCROACHMENT" || (plot && target && target !== plot.procurementEligibility)) {
+    const eligibility = affectsPlotEligibility(row.type) ? plot?.procurementEligibility : undefined;
+    if (needsReviewConfirmation(body.outcome, eligibility, model?.status === "RED")) {
       await updateCase(tx, ctx, row, { status: "IN_INVESTIGATION" });
       return { awaitingConfirmation: true };
     }

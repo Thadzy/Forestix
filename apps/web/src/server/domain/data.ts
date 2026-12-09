@@ -1,4 +1,5 @@
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, exists, inArray, isNotNull, sql } from "drizzle-orm";
+import { landReviewTypes } from "../../shared/review";
 import { orgScope, type SessionUser } from "../auth/access";
 import * as s from "../db/schema";
 import type { Reader } from "./context";
@@ -20,6 +21,14 @@ export async function registry(db: Reader, actor: SessionUser) {
       analyzedAt: s.mlAnalysisResults.analyzedAt, modAConf: s.mlAnalysisResults.modAConf,
       evidenceId: s.mlAnalysisResults.evidenceId, adapterMode: s.mlAnalysisResults.adapterMode,
       provenance: s.mlAnalysisResults.provenance, jobStartedAt: s.analysisJobs.startedAt,
+      confirmedFalsePositive: sql<boolean>`(${s.mlAnalysisResults.modelStatus} = 'RED' and ${exists(
+        db.select({ id: s.caseDecisions.id }).from(s.caseDecisions)
+          .innerJoin(s.anomalyCases, and(eq(s.anomalyCases.id, s.caseDecisions.caseId),
+            eq(s.anomalyCases.plotId, s.mlAnalysisResults.plotId), orgScope(s.anomalyCases.organizationId, actor),
+            inArray(s.anomalyCases.type, landReviewTypes)))
+          .where(and(eq(s.caseDecisions.modelResultId, s.mlAnalysisResults.id), orgScope(s.caseDecisions.organizationId, actor),
+            eq(s.caseDecisions.outcome, "NO_ENCROACHMENT"), isNotNull(s.caseDecisions.closedAt), isNotNull(s.caseDecisions.confirmedBy))),
+      )})`,
     }).from(s.mlAnalysisResults)
       .leftJoin(s.analysisJobs, and(eq(s.analysisJobs.id, s.mlAnalysisResults.jobId), orgScope(s.analysisJobs.organizationId, actor)))
       .where(orgScope(s.mlAnalysisResults.organizationId, actor))

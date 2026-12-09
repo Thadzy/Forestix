@@ -4,7 +4,7 @@ import { z } from "zod";
 import { anomalyTypes, caseTypes } from "../../shared/domain";
 import { orgScope, requireDifferentConfirmer, type SessionUser } from "../auth/access";
 import type { Database, Transaction } from "../db/client";
-import { anomalyCases, caseDecisions, fieldVisits, investigations, systemSettings } from "../db/schema";
+import { anomalyCases, caseDecisions, fieldVisits, investigations, plots, systemSettings } from "../db/schema";
 import { audit, conflict, detectionRoles, missing, mutate, ownedBy, page, pageQuery, uuidQuery, type Mutation, type Reader } from "../domain/context";
 import { commerce, registry } from "../domain/data";
 import { procurement, riskPolicy } from "../domain/policy";
@@ -19,6 +19,15 @@ const gpsSchema = z.array(z.object({
   bounds: z.tuple([z.number(), z.number(), z.number(), z.number()]).refine(([a, b, c, d]) => a < c && b < d),
 })).max(20_000);
 export const openStatuses = ["NEW", "TRIAGED", "IN_INVESTIGATION"] as const;
+
+export async function openPlotInvestigations(tx: Transaction, ctx: Mutation, plotIds: string[]) {
+  if (!plotIds.length) return;
+  // Acquire the plot lock even when already open so concurrent case closure sees the new case or is followed by this update.
+  await tx.update(plots).set({
+    investigationStatus: sql`case when ${inArray(plots.investigationStatus, ["NONE", "DECIDED", "CLOSED"])}
+      then 'OPEN'::investigation_state else ${plots.investigationStatus} end`,
+  }).where(and(orgScope(plots.organizationId, ctx.actor), inArray(plots.id, plotIds)));
+}
 
 export function legacyFinding(row: Pick<typeof anomalyCases.$inferSelect, "type" | "reasonCode">) {
   return row.type === "INSUFFICIENT_DATA" && row.reasonCode === "LOW_CONFIDENCE"
@@ -63,6 +72,7 @@ export async function refreshDetection(tx: Transaction, ctx: Mutation, seasonId?
       };
     })).onConflictDoNothing({ target: [anomalyCases.organizationId, anomalyCases.dedupeKey] }).returning();
     inserted.push(...rows.map(({ id }) => id));
+    await openPlotInvestigations(tx, ctx, [...new Set(rows.flatMap(({ plotId }) => plotId ? [plotId] : []))]);
   }
   if (inserted.length) await audit(tx, ctx, "DETECT_ANOMALIES", "organizations", actor.organizationId, {
     seasonId: seasonId ?? null, caseIds: inserted,

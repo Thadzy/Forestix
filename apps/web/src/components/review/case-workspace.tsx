@@ -10,13 +10,13 @@ import { OpsDialog, SelectField } from "@/components/operations/ui";
 import { Button } from "@/components/ui/button";
 import { day } from "@/shared/monitoring";
 import { optionsOf, uploadLimit } from "@/shared/operations";
-import { outcomeLabels, type VisitOutcome } from "@/shared/review";
+import { needsReviewConfirmation, outcomeLabels, type VisitOutcome } from "@/shared/review";
 
 type Pair = { beforeId: string; afterId: string };
 type Controls = {
   id: string; officers: { id: string; name: string }[]; assigneeId: string | null; canClaim: boolean;
   canWrite: boolean; canConfirm: boolean; awaiting: boolean; closed: boolean; lastVisit?: VisitOutcome;
-  eligibility?: string | null; existingPair?: Pair; legacyPending: boolean;
+  eligibility?: string | null; redModel?: boolean; existingPair?: Pair; legacyPending: boolean;
 };
 
 export function CaseWorkspace({ controls, plotId, seasonId, initial, evidence, history }: {
@@ -51,7 +51,7 @@ export function CaseWorkspace({ controls, plotId, seasonId, initial, evidence, h
 
 function CaseControls(props: Controls & { imagery?: Pair }) {
   const router = useRouter();
-  const { id, officers, assigneeId, canClaim, canWrite, canConfirm, awaiting, closed, lastVisit, eligibility, imagery, legacyPending } = props;
+  const { id, officers, assigneeId, canClaim, canWrite, canConfirm, awaiting, closed, lastVisit, eligibility, redModel, imagery, legacyPending } = props;
   const [dialog, setDialog] = useState<"visit" | "close" | "confirm" | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
@@ -92,7 +92,7 @@ function CaseControls(props: Controls & { imagery?: Pair }) {
     }
     void send({ method: "POST", body: data }, endpoint + "/visits");
   }
-  const needsSecond = outcome === "ENCROACHMENT" || (outcome === "NO_ENCROACHMENT" && eligibility && eligibility !== "ELIGIBLE");
+  const needsSecond = needsReviewConfirmation(outcome, eligibility, redModel);
   const requiresReason = !lastVisit || lastVisit !== outcome;
 
   if (!canWrite || closed) return null;
@@ -153,7 +153,7 @@ function CaseControls(props: Controls & { imagery?: Pair }) {
       </form>
     </OpsDialog>
     <OpsDialog open={dialog === "confirm"} onClose={() => { if (!pending) open(null); }} title="ยืนยันผลและปิดเคส"
-      description="ระบบจะบันทึกชื่อผู้ยืนยันและใช้ผลตัดสินกับสิทธิ์รับซื้อของแปลง">
+      description={eligibility ? "ระบบจะบันทึกชื่อผู้ยืนยันและใช้ผลตัดสินกับสิทธิ์รับซื้อของแปลง" : "ระบบจะบันทึกชื่อผู้ยืนยันและปิดเคส"}>
       {error && <ErrorState id="CONFIRM">{error}</ErrorState>}
       <BusyButton type="button" busy={pending} onClick={() => send(json("POST", { action: "confirm" }))}>ยืนยันและปิดเคส</BusyButton>
     </OpsDialog>
