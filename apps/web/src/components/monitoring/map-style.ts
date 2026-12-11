@@ -50,7 +50,7 @@ function hatch(map: LibreMap, id: string, stroke: number[], base = transparent) 
   map.addImage(id, { width: size, height: size, data });
 }
 
-export function addWorkLayers(map: LibreMap) {
+export function addWorkLayers(map: LibreMap, overview = false) {
   if (map.getSource("plots")) return;
   hatch(map, "no-result-hatch", [71, 85, 105, 210], [148, 163, 184, 145]);
   hatch(map, "overlap-hatch", [124, 58, 237, 130]);
@@ -59,20 +59,21 @@ export function addWorkLayers(map: LibreMap) {
   map.addSource("overlaps", { type: "geojson", data: collection() });
   map.addSource("preview", { type: "geojson", data: collection() });
   map.addSource("measure", { type: "geojson", data: collection() });
-  const fillOpacity: ExpressionSpecification = ["case", active("selected"), .6, .45];
-  map.addLayer({ id: "plot-fill", source: "plots", type: "fill", filter: ["==", ["get", "insufficient"], false],
+  const fillOpacity: ExpressionSpecification = ["case", active("selected"), .73, active("hover"), .62, .45];
+  const minzoom = overview ? 13.5 : undefined;
+  map.addLayer({ id: "plot-fill", source: "plots", type: "fill", minzoom, filter: ["==", ["get", "insufficient"], false],
     paint: { "fill-color": ["get", "fill"], "fill-opacity": fillOpacity } });
-  map.addLayer({ id: "plot-hatch", source: "plots", type: "fill", filter: ["==", ["get", "insufficient"], true],
+  map.addLayer({ id: "plot-hatch", source: "plots", type: "fill", minzoom, filter: ["==", ["get", "insufficient"], true],
     paint: { "fill-pattern": "no-result-hatch", "fill-opacity": ["case", active("selected"), 1, .8] } });
-  map.addLayer({ id: "plot-outline", source: "plots", type: "line",
+  map.addLayer({ id: "plot-outline", source: "plots", type: "line", minzoom,
     paint: { "line-color": ["case", active("selected"), "#0F172A", ["get", "outline"]],
       "line-width": ["case", active("selected"), 3, active("hover"), 2, 1.5] } });
   const dots: CircleLayerSpecification["paint"] = {
     "circle-color": ["get", "fill"],
-    "circle-radius": ["case", active("selected"), 6, active("hover"), 5, 3.5],
+    "circle-radius": ["case", active("selected"), overview ? 11 : 6, active("hover"), overview ? 10 : 5, overview ? 7 : 3.5],
     "circle-stroke-color": ["case", active("selected"), "#0F172A", "#fff"], "circle-stroke-width": 1.25,
   };
-  map.addLayer({ id: "plot-dots", source: "plot-points", type: "circle", maxzoom: 15, paint: dots });
+  map.addLayer({ id: "plot-dots", source: "plot-points", type: "circle", maxzoom: overview ? 15.5 : 15, paint: dots });
   map.addLayer({ id: "overlap-fill", source: "overlaps", type: "fill", paint: { "fill-color": "#7C3AED", "fill-opacity": .35 } });
   map.addLayer({ id: "overlap-hatch-layer", source: "overlaps", type: "fill", paint: { "fill-pattern": "overlap-hatch" } });
   map.addLayer({ id: "overlap-outline", source: "overlaps", type: "line",

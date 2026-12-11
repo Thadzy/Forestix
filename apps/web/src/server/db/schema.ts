@@ -1,13 +1,14 @@
-import { sql } from "drizzle-orm";
+import { getTableName, sql } from "drizzle-orm";
 import {
-  boolean, check, customType, date, doublePrecision, index, integer, jsonb, numeric,
-  pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid, type AnyPgColumn,
+  boolean, check, customType, date, doublePrecision, foreignKey, index, integer, jsonb, numeric,
+  pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid, type AnyPgColumn, type ForeignKeyBuilder,
 } from "drizzle-orm/pg-core";
 import {
   adapterModes, anomalyTypes, caseTypes, jobStates, modelStatuses, roleCodes, type PlotGeometry, type Role,
 } from "../../shared/domain";
 import { visitOutcomes } from "../../shared/review";
 import { uploadLimit } from "../../shared/operations";
+import { landDocumentStatuses, landDocumentTypes } from "../../shared/land-documents";
 
 export const provenance = pgEnum("provenance", ["FORESTIX_TRAIN", "SYNTHETIC", "MOCK", "USER"]);
 export const roleCode = pgEnum("role_code", roleCodes);
@@ -29,6 +30,8 @@ export const severity = pgEnum("severity", ["LOW", "MEDIUM", "HIGH", "CRITICAL"]
 export const caseStatus = pgEnum("case_status", ["NEW", "TRIAGED", "IN_INVESTIGATION", "RESOLVED_FALSE_POSITIVE", "RESOLVED_CONFIRMED", "CLOSED"]);
 export const appealStatus = pgEnum("appeal_status", ["OPEN", "IN_REVIEW", "DECIDED", "CLOSED"]);
 export const visitOutcome = pgEnum("visit_outcome", visitOutcomes);
+export const landDocumentType = pgEnum("land_document_type", landDocumentTypes);
+export const landDocumentStatus = pgEnum("land_document_status", landDocumentStatuses);
 
 const weight = () => numeric({ precision: 14, scale: 3 });
 
@@ -52,9 +55,17 @@ function owned() {
     organizationId: uuid().notNull().references(() => organizations.id),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
-    createdBy: uuid().references((): AnyPgColumn => users.id),
+    createdBy: uuid(),
     provenance: provenance().notNull(),
   };
+}
+
+function createdByFk(table: { createdBy: AnyPgColumn; organizationId: AnyPgColumn }): ForeignKeyBuilder {
+  return foreignKey({
+    name: getTableName(table.createdBy.table) + "_created_by_org_fk",
+    columns: [table.createdBy, table.organizationId],
+    foreignColumns: [users.id, users.organizationId],
+  });
 }
 
 export const users = pgTable("users", {
@@ -62,19 +73,30 @@ export const users = pgTable("users", {
   email: text().notNull().unique(),
   name: text().notNull(),
   passwordHash: text().notNull(),
-  supplierId: uuid().references(() => suppliers.id),
+  supplierId: uuid(),
+  farmerId: uuid(),
   active: boolean().notNull().default(true),
 }, (t) => [
+  createdByFk(t),
+  foreignKey({ name: "users_supplier_id_org_fk", columns: [t.supplierId, t.organizationId],
+    foreignColumns: [suppliers.id, suppliers.organizationId] }),
+  foreignKey({ name: "users_farmer_id_org_fk", columns: [t.farmerId, t.organizationId],
+    foreignColumns: [farmers.id, farmers.organizationId] }),
+  unique("users_id_organization_id_key").on(t.id, t.organizationId),
   index().on(t.organizationId),
   index().on(t.createdBy),
   index().on(t.supplierId),
+  index().on(t.farmerId, t.organizationId),
 ]);
 
 export const userRoles = pgTable("user_roles", {
   ...owned(),
-  userId: uuid().notNull().references(() => users.id),
+  userId: uuid().notNull(),
   role: roleCode().notNull().references(() => roles.code),
 }, (t) => [
+  createdByFk(t),
+  foreignKey({ name: "user_roles_user_id_org_fk", columns: [t.userId, t.organizationId],
+    foreignColumns: [users.id, users.organizationId] }),
   index().on(t.organizationId),
   index().on(t.createdBy),
   index().on(t.userId),
@@ -84,14 +106,25 @@ export const userRoles = pgTable("user_roles", {
 
 export const sessions = pgTable("sessions", {
   ...owned(),
-  userId: uuid().notNull().references(() => users.id),
+  userId: uuid().notNull(),
   tokenHash: text().notNull().unique(),
   expiresAt: timestamp({ withTimezone: true }).notNull(),
   revokedAt: timestamp({ withTimezone: true }),
 }, (t) => [
+  createdByFk(t),
+  foreignKey({ name: "sessions_user_id_org_fk", columns: [t.userId, t.organizationId],
+    foreignColumns: [users.id, users.organizationId] }),
   index().on(t.organizationId),
   index().on(t.createdBy),
   index().on(t.userId),
+  index().on(t.expiresAt),
+]);
+
+export const rateLimitBuckets = pgTable("rate_limit_buckets", {
+  key: text().primaryKey(),
+  expiresAt: timestamp({ withTimezone: true, precision: 3 }).notNull(),
+  count: integer().notNull(),
+}, (t) => [
   index().on(t.expiresAt),
 ]);
 
@@ -100,8 +133,12 @@ export const suppliers = pgTable("suppliers", {
   code: text().notNull(),
   name: text().notNull(),
   type: supplierType().notNull(),
-  parentSupplierId: uuid().references((): AnyPgColumn => suppliers.id),
+  parentSupplierId: uuid(),
 }, (t) => [
+  createdByFk(t),
+  foreignKey({ name: "suppliers_parent_supplier_id_org_fk", columns: [t.parentSupplierId, t.organizationId],
+    foreignColumns: [t.id, t.organizationId] }),
+  unique("suppliers_id_organization_id_key").on(t.id, t.organizationId),
   index().on(t.organizationId),
   index().on(t.createdBy),
   index().on(t.parentSupplierId),
@@ -112,9 +149,13 @@ export const farmers = pgTable("farmers", {
   ...owned(),
   code: text().notNull(),
   name: text().notNull(),
-  supplierId: uuid().references(() => suppliers.id),
+  supplierId: uuid(),
   phone: text(),
 }, (t) => [
+  createdByFk(t),
+  foreignKey({ name: "farmers_supplier_id_org_fk", columns: [t.supplierId, t.organizationId],
+    foreignColumns: [suppliers.id, suppliers.organizationId] }),
+  unique("farmers_id_organization_id_key").on(t.id, t.organizationId),
   index().on(t.organizationId),
   index().on(t.createdBy),
   index().on(t.supplierId),
@@ -125,7 +166,7 @@ export const plots = pgTable("plots", {
   ...owned(),
   code: text().notNull(),
   forestixRef: text(),
-  farmerId: uuid().notNull().references(() => farmers.id),
+  farmerId: uuid().notNull(),
   district: text().notNull(),
   areaRai: weight().notNull(),
   geometry: jsonb().$type<PlotGeometry>().notNull(),
@@ -135,8 +176,14 @@ export const plots = pgTable("plots", {
   maxLat: numeric({ precision: 11, scale: 8 }).notNull(),
   finalVerifiedStatus: finalStatus().notNull().default("PENDING"),
   procurementEligibility: eligibility().notNull().default("PENDING_REVIEW"),
+  // Eligibility from field review alone; procurementEligibility also requires a verified land document.
+  reviewEligibility: eligibility().notNull().default("PENDING_REVIEW"),
   investigationStatus: investigationState().notNull().default("NONE"),
 }, (t) => [
+  createdByFk(t),
+  foreignKey({ name: "plots_farmer_id_org_fk", columns: [t.farmerId, t.organizationId],
+    foreignColumns: [farmers.id, farmers.organizationId] }),
+  unique("plots_id_organization_id_key").on(t.id, t.organizationId),
   index().on(t.organizationId),
   index().on(t.createdBy),
   index().on(t.farmerId),
@@ -148,6 +195,34 @@ const bytea = customType<{ data: Buffer; driverData: Uint8Array }>({
   dataType: () => "bytea",
   fromDriver: (value) => Buffer.from(value),
 });
+
+export const landDocuments = pgTable("land_documents", {
+  ...owned(),
+  plotId: uuid().notNull(),
+  docType: landDocumentType().notNull(),
+  docNumber: text().notNull(),
+  bytes: bytea().notNull(),
+  contentType: text().notNull(),
+  byteSize: integer().notNull(),
+  filename: text().notNull(),
+  status: landDocumentStatus().notNull().default("PENDING"),
+  reviewedBy: uuid(),
+  reviewedAt: timestamp({ withTimezone: true }),
+  reviewNote: text(),
+  createdBy: uuid().notNull(),
+}, (t) => [
+  createdByFk(t),
+  foreignKey({ name: "land_documents_plot_id_org_fk", columns: [t.plotId, t.organizationId],
+    foreignColumns: [plots.id, plots.organizationId] }),
+  foreignKey({ name: "land_documents_reviewed_by_org_fk", columns: [t.reviewedBy, t.organizationId],
+    foreignColumns: [users.id, users.organizationId] }),
+  index().on(t.organizationId, t.plotId, t.createdAt),
+  check("land_documents_byte_size", sql`${t.byteSize} between 1 and ${sql.raw(String(uploadLimit))} and ${t.byteSize} = octet_length(${t.bytes})`),
+  check("land_documents_content_type", sql`${t.contentType} in ('application/pdf', 'image/jpeg', 'image/png')`),
+  check("land_documents_review_fields", sql`(${t.status} = 'PENDING' and ${t.reviewedBy} is null and ${t.reviewedAt} is null and ${t.reviewNote} is null)
+    or (${t.status} <> 'PENDING' and ${t.reviewedBy} is not null and ${t.reviewedAt} is not null
+      and (${t.status} <> 'REJECTED' or (${t.reviewNote} is not null and btrim(${t.reviewNote}) <> '')))`),
+]);
 
 export const imageryCache = pgTable("imagery_cache", {
   id: uuid().primaryKey().defaultRandom(),
@@ -170,13 +245,18 @@ export const imageryCache = pgTable("imagery_cache", {
 
 export const plotVersions = pgTable("plot_versions", {
   ...owned(),
-  plotId: uuid().notNull().references(() => plots.id),
+  plotId: uuid().notNull(),
   version: integer().notNull(),
   geometry: jsonb().$type<PlotGeometry>().notNull(),
   attributes: jsonb().notNull(),
   reason: text().notNull(),
-  changedBy: uuid().references(() => users.id),
+  changedBy: uuid(),
 }, (t) => [
+  foreignKey({ name: "plot_versions_changed_by_org_fk", columns: [t.changedBy, t.organizationId],
+    foreignColumns: [users.id, users.organizationId] }),
+  createdByFk(t),
+  foreignKey({ name: "plot_versions_plot_id_org_fk", columns: [t.plotId, t.organizationId],
+    foreignColumns: [plots.id, plots.organizationId] }),
   index().on(t.organizationId),
   index().on(t.createdBy),
   index().on(t.changedBy),
@@ -190,6 +270,8 @@ export const cropSeasons = pgTable("crop_seasons", {
   startsOn: date().notNull(),
   endsOn: date().notNull(),
 }, (t) => [
+  createdByFk(t),
+  unique("crop_seasons_id_organization_id_key").on(t.id, t.organizationId),
   index().on(t.organizationId),
   index().on(t.createdBy),
   unique().on(t.organizationId, t.code),
@@ -199,9 +281,13 @@ export const cropSeasons = pgTable("crop_seasons", {
 export const vehicles = pgTable("vehicles", {
   ...owned(),
   code: text().notNull(),
-  supplierId: uuid().notNull().references(() => suppliers.id),
+  supplierId: uuid().notNull(),
   registration: text().notNull(),
 }, (t) => [
+  createdByFk(t),
+  foreignKey({ name: "vehicles_supplier_id_org_fk", columns: [t.supplierId, t.organizationId],
+    foreignColumns: [suppliers.id, suppliers.organizationId] }),
+  unique("vehicles_id_organization_id_key").on(t.id, t.organizationId),
   index().on(t.organizationId),
   index().on(t.createdBy),
   index().on(t.supplierId),
@@ -211,9 +297,15 @@ export const vehicles = pgTable("vehicles", {
 export const lots = pgTable("lots", {
   ...owned(),
   code: text().notNull(),
-  holderId: uuid().notNull().references(() => suppliers.id),
-  seasonId: uuid().notNull().references(() => cropSeasons.id),
+  holderId: uuid().notNull(),
+  seasonId: uuid().notNull(),
 }, (t) => [
+  createdByFk(t),
+  foreignKey({ name: "lots_holder_id_org_fk", columns: [t.holderId, t.organizationId],
+    foreignColumns: [suppliers.id, suppliers.organizationId] }),
+  foreignKey({ name: "lots_season_id_org_fk", columns: [t.seasonId, t.organizationId],
+    foreignColumns: [cropSeasons.id, cropSeasons.organizationId] }),
+  unique("lots_id_organization_id_key").on(t.id, t.organizationId),
   index().on(t.organizationId),
   index().on(t.createdBy),
   index().on(t.holderId),
@@ -225,24 +317,42 @@ export const transactions = pgTable("transactions", {
   ...owned(),
   code: text().notNull(),
   type: transactionType().notNull(),
-  refTransactionId: uuid().references((): AnyPgColumn => transactions.id),
+  refTransactionId: uuid(),
   externalRef: text(),
   documentHash: text().notNull(),
   documentNumber: text(),
   reason: text(),
   duplicateDecision: text(),
-  approvedBy: uuid().references(() => users.id),
+  approvedBy: uuid(),
   weightKg: weight().notNull(),
   moisturePct: numeric({ precision: 5, scale: 2 }),
-  supplierId: uuid().notNull().references(() => suppliers.id),
-  counterpartyId: uuid().references(() => suppliers.id),
-  sourcePlotId: uuid().references(() => plots.id),
-  lotId: uuid().references(() => lots.id),
-  vehicleId: uuid().references(() => vehicles.id),
-  seasonId: uuid().notNull().references(() => cropSeasons.id),
+  supplierId: uuid().notNull(),
+  counterpartyId: uuid(),
+  sourcePlotId: uuid(),
+  lotId: uuid(),
+  vehicleId: uuid(),
+  seasonId: uuid().notNull(),
   occurredAt: timestamp({ withTimezone: true }).notNull(),
   status: transactionStatus().notNull().default("ACTIVE"),
 }, (t) => [
+  foreignKey({ name: "transactions_approved_by_org_fk", columns: [t.approvedBy, t.organizationId],
+    foreignColumns: [users.id, users.organizationId] }),
+  foreignKey({ name: "transactions_counterparty_id_org_fk", columns: [t.counterpartyId, t.organizationId],
+    foreignColumns: [suppliers.id, suppliers.organizationId] }),
+  createdByFk(t),
+  foreignKey({ name: "transactions_lot_id_org_fk", columns: [t.lotId, t.organizationId],
+    foreignColumns: [lots.id, lots.organizationId] }),
+  foreignKey({ name: "transactions_ref_transaction_id_org_fk", columns: [t.refTransactionId, t.organizationId],
+    foreignColumns: [t.id, t.organizationId] }),
+  foreignKey({ name: "transactions_season_id_org_fk", columns: [t.seasonId, t.organizationId],
+    foreignColumns: [cropSeasons.id, cropSeasons.organizationId] }),
+  foreignKey({ name: "transactions_source_plot_id_org_fk", columns: [t.sourcePlotId, t.organizationId],
+    foreignColumns: [plots.id, plots.organizationId] }),
+  foreignKey({ name: "transactions_supplier_id_org_fk", columns: [t.supplierId, t.organizationId],
+    foreignColumns: [suppliers.id, suppliers.organizationId] }),
+  foreignKey({ name: "transactions_vehicle_id_org_fk", columns: [t.vehicleId, t.organizationId],
+    foreignColumns: [vehicles.id, vehicles.organizationId] }),
+  unique("transactions_id_organization_id_key").on(t.id, t.organizationId),
   index().on(t.organizationId),
   index().on(t.createdBy),
   index().on(t.refTransactionId),
@@ -259,12 +369,19 @@ export const transactions = pgTable("transactions", {
 
 export const lotTransfers = pgTable("lot_transfers", {
   ...owned(),
-  transactionId: uuid().references(() => transactions.id),
-  parentLotId: uuid().notNull().references(() => lots.id),
-  childLotId: uuid().notNull().references(() => lots.id),
+  transactionId: uuid(),
+  parentLotId: uuid().notNull(),
+  childLotId: uuid().notNull(),
   quantityKg: weight().notNull(),
   kind: lotTransferKind().notNull(),
 }, (t) => [
+  foreignKey({ name: "lot_transfers_child_lot_id_org_fk", columns: [t.childLotId, t.organizationId],
+    foreignColumns: [lots.id, lots.organizationId] }),
+  createdByFk(t),
+  foreignKey({ name: "lot_transfers_parent_lot_id_org_fk", columns: [t.parentLotId, t.organizationId],
+    foreignColumns: [lots.id, lots.organizationId] }),
+  foreignKey({ name: "lot_transfers_transaction_id_org_fk", columns: [t.transactionId, t.organizationId],
+    foreignColumns: [transactions.id, transactions.organizationId] }),
   index().on(t.organizationId),
   index().on(t.createdBy),
   index().on(t.parentLotId),
@@ -275,11 +392,18 @@ export const lotTransfers = pgTable("lot_transfers", {
 
 export const factoryIntakes = pgTable("factory_intakes", {
   ...owned(),
-  transactionId: uuid().notNull().unique().references(() => transactions.id),
-  factoryId: uuid().notNull().references(() => suppliers.id),
-  lotId: uuid().notNull().references(() => lots.id),
+  transactionId: uuid().notNull().unique(),
+  factoryId: uuid().notNull(),
+  lotId: uuid().notNull(),
   weightKg: weight().notNull(),
 }, (t) => [
+  createdByFk(t),
+  foreignKey({ name: "factory_intakes_factory_id_org_fk", columns: [t.factoryId, t.organizationId],
+    foreignColumns: [suppliers.id, suppliers.organizationId] }),
+  foreignKey({ name: "factory_intakes_lot_id_org_fk", columns: [t.lotId, t.organizationId],
+    foreignColumns: [lots.id, lots.organizationId] }),
+  foreignKey({ name: "factory_intakes_transaction_id_org_fk", columns: [t.transactionId, t.organizationId],
+    foreignColumns: [transactions.id, transactions.organizationId] }),
   index().on(t.organizationId),
   index().on(t.createdBy),
   index().on(t.factoryId),
@@ -288,7 +412,7 @@ export const factoryIntakes = pgTable("factory_intakes", {
 
 export const analysisJobs = pgTable("analysis_jobs", {
   ...owned(),
-  plotId: uuid().notNull().references(() => plots.id),
+  plotId: uuid().notNull(),
   cutoffDate: date().notNull(),
   adapterMode: adapterMode().notNull(),
   state: jobState().notNull().default("QUEUED"),
@@ -298,6 +422,10 @@ export const analysisJobs = pgTable("analysis_jobs", {
   startedAt: timestamp({ withTimezone: true }),
   completedAt: timestamp({ withTimezone: true }),
 }, (t) => [
+  createdByFk(t),
+  foreignKey({ name: "analysis_jobs_plot_id_org_fk", columns: [t.plotId, t.organizationId],
+    foreignColumns: [plots.id, plots.organizationId] }),
+  unique("analysis_jobs_id_organization_id_key").on(t.id, t.organizationId),
   index().on(t.organizationId),
   index().on(t.createdBy),
   index().on(t.plotId),
@@ -307,12 +435,16 @@ export const analysisJobs = pgTable("analysis_jobs", {
 
 export const evidenceFiles = pgTable("evidence_files", {
   ...owned(),
-  plotId: uuid().notNull().references(() => plots.id),
+  plotId: uuid().notNull(),
   filename: text().notNull(),
   contentType: text().notNull().default("image/svg+xml"),
   svg: text().notNull(),
   sourceFile: text().notNull(),
 }, (t) => [
+  createdByFk(t),
+  foreignKey({ name: "evidence_files_plot_id_org_fk", columns: [t.plotId, t.organizationId],
+    foreignColumns: [plots.id, plots.organizationId] }),
+  unique("evidence_files_id_organization_id_key").on(t.id, t.organizationId),
   index().on(t.organizationId),
   index().on(t.createdBy),
   index().on(t.plotId),
@@ -321,9 +453,9 @@ export const evidenceFiles = pgTable("evidence_files", {
 
 export const mlAnalysisResults = pgTable("ml_analysis_results", {
   ...owned(),
-  plotId: uuid().notNull().references(() => plots.id),
-  jobId: uuid().unique().references(() => analysisJobs.id),
-  evidenceId: uuid().references(() => evidenceFiles.id),
+  plotId: uuid().notNull(),
+  jobId: uuid().unique(),
+  evidenceId: uuid(),
   district: text(),
   areaRai: weight(),
   purePixels: integer(),
@@ -345,6 +477,14 @@ export const mlAnalysisResults = pgTable("ml_analysis_results", {
   raw: jsonb(),
   analyzedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
+  createdByFk(t),
+  foreignKey({ name: "ml_analysis_results_evidence_id_org_fk", columns: [t.evidenceId, t.organizationId],
+    foreignColumns: [evidenceFiles.id, evidenceFiles.organizationId] }),
+  foreignKey({ name: "ml_analysis_results_job_id_org_fk", columns: [t.jobId, t.organizationId],
+    foreignColumns: [analysisJobs.id, analysisJobs.organizationId] }),
+  foreignKey({ name: "ml_analysis_results_plot_id_org_fk", columns: [t.plotId, t.organizationId],
+    foreignColumns: [plots.id, plots.organizationId] }),
+  unique("ml_analysis_results_id_organization_id_key").on(t.id, t.organizationId),
   index().on(t.organizationId),
   index().on(t.createdBy),
   index().on(t.evidenceId),
@@ -359,6 +499,8 @@ export const systemSettings = pgTable("system_settings", {
   reason: text().notNull(),
   effectiveAt: timestamp({ withTimezone: true }).notNull(),
 }, (t) => [
+  createdByFk(t),
+  unique("system_settings_id_organization_id_key").on(t.id, t.organizationId),
   index().on(t.organizationId),
   index().on(t.createdBy),
   unique().on(t.organizationId, t.key, t.version),
@@ -366,14 +508,21 @@ export const systemSettings = pgTable("system_settings", {
 
 export const yieldQuotas = pgTable("yield_quotas", {
   ...owned(),
-  plotId: uuid().notNull().references(() => plots.id),
-  seasonId: uuid().notNull().references(() => cropSeasons.id),
-  policyId: uuid().notNull().references(() => systemSettings.id),
+  plotId: uuid().notNull(),
+  seasonId: uuid().notNull(),
+  policyId: uuid().notNull(),
   quotaSourcePolicyVersion: integer().notNull(),
   capKg: weight().notNull(),
   approvedQuotaKg: weight().notNull(),
   consumedKg: weight().notNull().default("0"),
 }, (t) => [
+  createdByFk(t),
+  foreignKey({ name: "yield_quotas_plot_id_org_fk", columns: [t.plotId, t.organizationId],
+    foreignColumns: [plots.id, plots.organizationId] }),
+  foreignKey({ name: "yield_quotas_policy_id_org_fk", columns: [t.policyId, t.organizationId],
+    foreignColumns: [systemSettings.id, systemSettings.organizationId] }),
+  foreignKey({ name: "yield_quotas_season_id_org_fk", columns: [t.seasonId, t.organizationId],
+    foreignColumns: [cropSeasons.id, cropSeasons.organizationId] }),
   index().on(t.organizationId),
   index().on(t.createdBy),
   index().on(t.seasonId),
@@ -383,16 +532,28 @@ export const yieldQuotas = pgTable("yield_quotas", {
 
 export const stockLedger = pgTable("stock_ledger", {
   ...owned(),
-  holderId: uuid().notNull().references(() => suppliers.id),
-  lotId: uuid().notNull().references(() => lots.id),
-  seasonId: uuid().notNull().references(() => cropSeasons.id),
-  transactionId: uuid().references(() => transactions.id),
-  approverId: uuid().references(() => users.id),
+  holderId: uuid().notNull(),
+  lotId: uuid().notNull(),
+  seasonId: uuid().notNull(),
+  transactionId: uuid(),
+  approverId: uuid(),
   movement: ledgerMovement().notNull(),
   quantityKg: weight().notNull(),
   reason: text(),
   occurredAt: timestamp({ withTimezone: true }).notNull(),
 }, (t) => [
+  foreignKey({ name: "stock_ledger_approver_id_org_fk", columns: [t.approverId, t.organizationId],
+    foreignColumns: [users.id, users.organizationId] }),
+  createdByFk(t),
+  foreignKey({ name: "stock_ledger_holder_id_org_fk", columns: [t.holderId, t.organizationId],
+    foreignColumns: [suppliers.id, suppliers.organizationId] }),
+  foreignKey({ name: "stock_ledger_lot_id_org_fk", columns: [t.lotId, t.organizationId],
+    foreignColumns: [lots.id, lots.organizationId] }),
+  foreignKey({ name: "stock_ledger_season_id_org_fk", columns: [t.seasonId, t.organizationId],
+    foreignColumns: [cropSeasons.id, cropSeasons.organizationId] }),
+  foreignKey({ name: "stock_ledger_transaction_id_org_fk", columns: [t.transactionId, t.organizationId],
+    foreignColumns: [transactions.id, transactions.organizationId] }),
+  unique("stock_ledger_id_organization_id_key").on(t.id, t.organizationId),
   index().on(t.organizationId),
   index().on(t.createdBy),
   index().on(t.lotId),
@@ -404,13 +565,20 @@ export const stockLedger = pgTable("stock_ledger", {
 
 export const ledgerAdjustmentRequests = pgTable("ledger_adjustment_requests", {
   ...owned(),
-  lotId: uuid().notNull().references(() => lots.id),
+  lotId: uuid().notNull(),
   quantityKg: weight().notNull(),
   reason: text().notNull(),
   occurredAt: timestamp({ withTimezone: true }).notNull(),
-  approvedBy: uuid().references(() => users.id),
-  entryId: uuid().references(() => stockLedger.id),
+  approvedBy: uuid(),
+  entryId: uuid(),
 }, (t) => [
+  foreignKey({ name: "ledger_adjustment_requests_approved_by_org_fk", columns: [t.approvedBy, t.organizationId],
+    foreignColumns: [users.id, users.organizationId] }),
+  createdByFk(t),
+  foreignKey({ name: "ledger_adjustment_requests_entry_id_org_fk", columns: [t.entryId, t.organizationId],
+    foreignColumns: [stockLedger.id, stockLedger.organizationId] }),
+  foreignKey({ name: "ledger_adjustment_requests_lot_id_org_fk", columns: [t.lotId, t.organizationId],
+    foreignColumns: [lots.id, lots.organizationId] }),
   index().on(t.organizationId, t.lotId),
   check("different_ledger_adjustment_approver", sql`${t.approvedBy} <> ${t.createdBy}`),
 ]);
@@ -422,18 +590,30 @@ export const anomalyCases = pgTable("anomaly_cases", {
   severity: severity().notNull(),
   reasonCode: text().notNull(),
   explanationTh: text().notNull(),
-  plotId: uuid().references(() => plots.id),
-  seasonId: uuid().references(() => cropSeasons.id),
-  assigneeId: uuid().references(() => users.id),
-  confirmationProposedBy: uuid().references(() => users.id),
+  plotId: uuid(),
+  seasonId: uuid(),
+  assigneeId: uuid(),
+  confirmationProposedBy: uuid(),
   confirmationReason: text(),
-  confirmedBy: uuid().references(() => users.id),
+  confirmedBy: uuid(),
   relatedEntities: jsonb().notNull(),
   evidence: jsonb().notNull(),
   detectedAt: timestamp({ withTimezone: true }).notNull(),
   status: caseStatus().notNull().default("NEW"),
   dedupeKey: text().notNull(),
 }, (t) => [
+  foreignKey({ name: "anomaly_cases_assignee_id_org_fk", columns: [t.assigneeId, t.organizationId],
+    foreignColumns: [users.id, users.organizationId] }),
+  foreignKey({ name: "anomaly_cases_confirmation_proposed_by_org_fk", columns: [t.confirmationProposedBy, t.organizationId],
+    foreignColumns: [users.id, users.organizationId] }),
+  foreignKey({ name: "anomaly_cases_confirmed_by_org_fk", columns: [t.confirmedBy, t.organizationId],
+    foreignColumns: [users.id, users.organizationId] }),
+  createdByFk(t),
+  foreignKey({ name: "anomaly_cases_plot_id_org_fk", columns: [t.plotId, t.organizationId],
+    foreignColumns: [plots.id, plots.organizationId] }),
+  foreignKey({ name: "anomaly_cases_season_id_org_fk", columns: [t.seasonId, t.organizationId],
+    foreignColumns: [cropSeasons.id, cropSeasons.organizationId] }),
+  unique("anomaly_cases_id_organization_id_key").on(t.id, t.organizationId),
   index().on(t.organizationId),
   index().on(t.createdBy),
   index().on(t.plotId),
@@ -446,11 +626,17 @@ export const anomalyCases = pgTable("anomaly_cases", {
 
 export const investigations = pgTable("investigations", {
   ...owned(),
-  caseId: uuid().notNull().references(() => anomalyCases.id),
-  investigatorId: uuid().references(() => users.id),
+  caseId: uuid().notNull(),
+  investigatorId: uuid(),
   status: investigationState().notNull().default("OPEN"),
   closedAt: timestamp({ withTimezone: true }),
 }, (t) => [
+  foreignKey({ name: "investigations_case_id_org_fk", columns: [t.caseId, t.organizationId],
+    foreignColumns: [anomalyCases.id, anomalyCases.organizationId] }),
+  createdByFk(t),
+  foreignKey({ name: "investigations_investigator_id_org_fk", columns: [t.investigatorId, t.organizationId],
+    foreignColumns: [users.id, users.organizationId] }),
+  unique("investigations_id_organization_id_key").on(t.id, t.organizationId),
   index().on(t.organizationId),
   index().on(t.createdBy),
   index().on(t.caseId),
@@ -459,13 +645,17 @@ export const investigations = pgTable("investigations", {
 
 export const fieldVisits = pgTable("field_visits", {
   ...owned(),
-  investigationId: uuid().notNull().references(() => investigations.id),
+  investigationId: uuid().notNull(),
   visitedOn: date().notNull(),
   notes: text().notNull(),
   outcome: visitOutcome().notNull(),
   photoType: text(),
   photo: bytea(),
 }, (t) => [
+  createdByFk(t),
+  foreignKey({ name: "field_visits_investigation_id_org_fk", columns: [t.investigationId, t.organizationId],
+    foreignColumns: [investigations.id, investigations.organizationId] }),
+  unique("field_visits_id_organization_id_key").on(t.id, t.organizationId),
   index().on(t.organizationId, t.investigationId),
   check("field_visit_photo_valid", sql`
     (${t.photo} is null and ${t.photoType} is null)
@@ -476,17 +666,26 @@ export const fieldVisits = pgTable("field_visits", {
 
 export const caseDecisions = pgTable("case_decisions", {
   ...owned(),
-  caseId: uuid().notNull().unique().references(() => anomalyCases.id),
-  visitId: uuid().references(() => fieldVisits.id),
-  modelResultId: uuid().references(() => mlAnalysisResults.id),
+  caseId: uuid().notNull().unique(),
+  visitId: uuid(),
+  modelResultId: uuid(),
   outcome: visitOutcome().notNull(),
   reason: text(),
   imageryBefore: date(),
   imageryAfter: date(),
   eligibilityBefore: eligibility(),
-  confirmedBy: uuid().references(() => users.id),
+  confirmedBy: uuid(),
   closedAt: timestamp({ withTimezone: true }),
 }, (t) => [
+  foreignKey({ name: "case_decisions_case_id_org_fk", columns: [t.caseId, t.organizationId],
+    foreignColumns: [anomalyCases.id, anomalyCases.organizationId] }),
+  foreignKey({ name: "case_decisions_confirmed_by_org_fk", columns: [t.confirmedBy, t.organizationId],
+    foreignColumns: [users.id, users.organizationId] }),
+  createdByFk(t),
+  foreignKey({ name: "case_decisions_model_result_id_org_fk", columns: [t.modelResultId, t.organizationId],
+    foreignColumns: [mlAnalysisResults.id, mlAnalysisResults.organizationId] }),
+  foreignKey({ name: "case_decisions_visit_id_org_fk", columns: [t.visitId, t.organizationId],
+    foreignColumns: [fieldVisits.id, fieldVisits.organizationId] }),
   index().on(t.organizationId, t.closedAt),
   check("case_decision_has_evidence", sql`${t.visitId} is not null or nullif(btrim(${t.reason}), '') is not null`),
   check("case_decision_different_confirmer", sql`${t.confirmedBy} <> ${t.createdBy}`),
@@ -494,9 +693,13 @@ export const caseDecisions = pgTable("case_decisions", {
 
 export const investigationNotes = pgTable("investigation_notes", {
   ...owned(),
-  investigationId: uuid().notNull().references(() => investigations.id),
+  investigationId: uuid().notNull(),
   body: text().notNull(),
 }, (t) => [
+  createdByFk(t),
+  foreignKey({ name: "investigation_notes_investigation_id_org_fk", columns: [t.investigationId, t.organizationId],
+    foreignColumns: [investigations.id, investigations.organizationId] }),
+  unique("investigation_notes_id_organization_id_key").on(t.id, t.organizationId),
   index().on(t.organizationId),
   index().on(t.createdBy),
   index().on(t.investigationId),
@@ -504,13 +707,18 @@ export const investigationNotes = pgTable("investigation_notes", {
 
 export const attachments = pgTable("attachments", {
   ...owned(),
-  investigationId: uuid().notNull().references(() => investigations.id),
-  noteId: uuid().references(() => investigationNotes.id),
+  investigationId: uuid().notNull(),
+  noteId: uuid(),
   filename: text().notNull(),
   contentType: text().notNull(),
   byteSize: integer().notNull(),
   storageKey: text().notNull(),
 }, (t) => [
+  createdByFk(t),
+  foreignKey({ name: "attachments_investigation_id_org_fk", columns: [t.investigationId, t.organizationId],
+    foreignColumns: [investigations.id, investigations.organizationId] }),
+  foreignKey({ name: "attachments_note_id_org_fk", columns: [t.noteId, t.organizationId],
+    foreignColumns: [investigationNotes.id, investigationNotes.organizationId] }),
   index().on(t.organizationId),
   index().on(t.createdBy),
   index().on(t.investigationId),
@@ -519,15 +727,25 @@ export const attachments = pgTable("attachments", {
 
 export const reviewDecisions = pgTable("review_decisions", {
   ...owned(),
-  plotId: uuid().notNull().references(() => plots.id),
-  investigationId: uuid().references(() => investigations.id),
+  plotId: uuid().notNull(),
+  investigationId: uuid(),
   status: finalStatus().notNull(),
   reason: text().notNull(),
   evidenceRefs: jsonb().notNull(),
-  decidedBy: uuid().notNull().references(() => users.id),
-  approvedBy: uuid().references(() => users.id),
+  decidedBy: uuid().notNull(),
+  approvedBy: uuid(),
   approvedAt: timestamp({ withTimezone: true }),
 }, (t) => [
+  foreignKey({ name: "review_decisions_approved_by_org_fk", columns: [t.approvedBy, t.organizationId],
+    foreignColumns: [users.id, users.organizationId] }),
+  createdByFk(t),
+  foreignKey({ name: "review_decisions_decided_by_org_fk", columns: [t.decidedBy, t.organizationId],
+    foreignColumns: [users.id, users.organizationId] }),
+  foreignKey({ name: "review_decisions_investigation_id_org_fk", columns: [t.investigationId, t.organizationId],
+    foreignColumns: [investigations.id, investigations.organizationId] }),
+  foreignKey({ name: "review_decisions_plot_id_org_fk", columns: [t.plotId, t.organizationId],
+    foreignColumns: [plots.id, plots.organizationId] }),
+  unique("review_decisions_id_organization_id_key").on(t.id, t.organizationId),
   index().on(t.organizationId),
   index().on(t.createdBy),
   index().on(t.investigationId),
@@ -539,11 +757,14 @@ export const reviewDecisions = pgTable("review_decisions", {
 
 export const appeals = pgTable("appeals", {
   ...owned(),
-  decisionId: uuid().notNull().references(() => reviewDecisions.id),
+  decisionId: uuid().notNull(),
   reason: text().notNull(),
   evidenceRefs: jsonb().notNull(),
   status: appealStatus().notNull().default("OPEN"),
 }, (t) => [
+  createdByFk(t),
+  foreignKey({ name: "appeals_decision_id_org_fk", columns: [t.decisionId, t.organizationId],
+    foreignColumns: [reviewDecisions.id, reviewDecisions.organizationId] }),
   index().on(t.organizationId),
   index().on(t.createdBy),
   index().on(t.decisionId),
@@ -552,7 +773,7 @@ export const appeals = pgTable("appeals", {
 export const auditLogs = pgTable("audit_logs", {
   id: uuid().primaryKey().defaultRandom(),
   organizationId: uuid().notNull().references(() => organizations.id),
-  actorId: uuid().references(() => users.id),
+  actorId: uuid(),
   actorRoles: jsonb().$type<Role[]>().notNull(),
   action: text().notNull(),
   entity: text().notNull(),
@@ -563,6 +784,8 @@ export const auditLogs = pgTable("audit_logs", {
   at: timestamp({ withTimezone: true }).notNull().defaultNow(),
   provenance: provenance().notNull(),
 }, (t) => [
+  foreignKey({ name: "audit_logs_actor_id_org_fk", columns: [t.actorId, t.organizationId],
+    foreignColumns: [users.id, users.organizationId] }),
   index().on(t.actorId),
   index().on(t.organizationId, t.at),
   index().on(t.entity, t.entityId),
@@ -575,6 +798,7 @@ export const importJobs = pgTable("import_jobs", {
   sourceFile: text().notNull(),
   summary: jsonb(),
 }, (t) => [
+  createdByFk(t),
   index().on(t.organizationId),
   index().on(t.createdBy),
 ]);
@@ -587,6 +811,7 @@ export const validationRuns = pgTable("validation_runs", {
   batchId: uuid(),
   metrics: jsonb().notNull(),
 }, (t) => [
+  createdByFk(t),
   index().on(t.organizationId),
   index().on(t.organizationId, t.batchId, t.rngSeed),
   index().on(t.createdBy),
@@ -596,11 +821,18 @@ export const groundTruthLabels = pgTable("ground_truth_labels", {
   ...owned(),
   code: text().notNull(),
   type: labelType().notNull(),
-  plotId: uuid().references(() => plots.id),
-  transactionId: uuid().references(() => transactions.id),
-  seasonId: uuid().references(() => cropSeasons.id),
+  plotId: uuid(),
+  transactionId: uuid(),
+  seasonId: uuid(),
   expected: jsonb().notNull(),
 }, (t) => [
+  createdByFk(t),
+  foreignKey({ name: "ground_truth_labels_plot_id_org_fk", columns: [t.plotId, t.organizationId],
+    foreignColumns: [plots.id, plots.organizationId] }),
+  foreignKey({ name: "ground_truth_labels_season_id_org_fk", columns: [t.seasonId, t.organizationId],
+    foreignColumns: [cropSeasons.id, cropSeasons.organizationId] }),
+  foreignKey({ name: "ground_truth_labels_transaction_id_org_fk", columns: [t.transactionId, t.organizationId],
+    foreignColumns: [transactions.id, transactions.organizationId] }),
   index().on(t.organizationId),
   index().on(t.createdBy),
   index().on(t.plotId),
@@ -612,14 +844,19 @@ export const groundTruthLabels = pgTable("ground_truth_labels", {
 
 export const riskAssessments = pgTable("risk_assessments", {
   ...owned(),
-  plotId: uuid().notNull().references(() => plots.id),
-  seasonId: uuid().references(() => cropSeasons.id),
+  plotId: uuid().notNull(),
+  seasonId: uuid(),
   level: riskLevel().notNull(),
   score: integer().notNull(),
   reasons: jsonb().$type<{ code: string; points: number; message_th: string; evidence_ref: string }[]>().notNull(),
   rulesVersion: integer().notNull(),
   analyzedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
+  createdByFk(t),
+  foreignKey({ name: "risk_assessments_plot_id_org_fk", columns: [t.plotId, t.organizationId],
+    foreignColumns: [plots.id, plots.organizationId] }),
+  foreignKey({ name: "risk_assessments_season_id_org_fk", columns: [t.seasonId, t.organizationId],
+    foreignColumns: [cropSeasons.id, cropSeasons.organizationId] }),
   index().on(t.organizationId),
   index().on(t.createdBy),
   index().on(t.seasonId),

@@ -8,7 +8,7 @@
 
 ## Forestix branch export (2026-12-08)
 - Forestix repo is PUBLIC → never push WoodSense history there. Push a redacted snapshot to branch `woodsense-web` only (never `main`).
-- Update: snapshot main into the export worktree, redact account handles and Vercel IDs, check with git grep, commit, push to branch `woodsense-web` only.
+- Update: refresh the public snapshot from main in a separate orphan worktree, redact account handles and Vercel IDs, check with git grep, then push to branch woodsense-web only.
 - Before any public push: scan `git log -p` for SEED_DEMO_PASSWORD value and postgres URLs/tokens (was 0 hits).
 
 ## Do not run `npm run build` in the worktree with a running dev server (2026-12-08)
@@ -35,3 +35,12 @@
 - ทำ: smoke หลัง deploy ด้วย `E2E_BASE_URL=https://woodsense.vercel.app E2E_PASSWORD=<จาก .env.production.local ใน shell> npm run e2e` (remote read-only, ~1 นาที, ข้าม test เขียนข้อมูลเอง) แทนการเขียนสคริปต์ smoke ใหม่ทุกรอบ เพราะกินโควตา Codex น้อยกว่ามาก (deploy #6 ใช้ medium effort)
 - อย่ารัน `npm run e2e` ใน 2 worktree พร้อมกัน เพราะทุก worktree ใช้พอร์ต 3100 → ตัวที่สองล้มด้วย "port already used" (เกิด 2026-12-10 ตอน B-11 กับ A-12 รันพร้อมกัน) ทำ: รอให้ worker อีกตัวจบก่อน หรือเช็ก `netstat -ano | grep 3100`
 - ทำ: Claude ลบ `apps/web/.next` และ `.vercel/output` ใน a02 เองก่อนส่ง prompt deploy เพราะ Codex A ถูก tool policy บล็อก `Remove-Item -Recurse` (deploy #7 หยุดที่ขั้นนี้รอบแรก) · ถ้า `vercel deploy` ขึ้น `fetch failed` ให้ CLI ใช้ IPv4 สำหรับ api.vercel.com แล้วอัปโหลดซ้ำ (เช็ก alias ก่อนว่ายังอยู่รอบเดิม)
+- ทำ: ใส่ path ไฟล์ prompt ในเครื่องหมายคำพูดเสมอ `"$(cat "$O/X.prompt.txt")"` / อย่าใช้ `$(cat $O/...)` เพราะ path มีช่องว่าง → Codex ได้ prompt ว่างแล้วจบเอง (A-14/B-12 รอบแรก)
+- ทำ: บอก Codex ใน prompt ว่า "ห้ามลบโฟลเดอร์ ถ้าต้องการ dir ใหม่ให้ตั้งชื่อใหม่ แล้วรายงานให้ Claude ลบ" / อย่าให้ Codex ลบ `.data/*` หรือ `.next` เอง เพราะ tool policy บล็อก `Remove-Item -Recurse` แล้ว Codex หยุดกลางทาง (เกิด 3 ครั้ง)
+- ทำ: งานขนาน 2 worker ที่ต้องรวมกัน → merge ตัวที่เสร็จก่อนเข้า main แล้วสั่งตัวที่สอง rebase บน main ก่อนรัน gate = gate รอบเดียวครอบคลุมโค้ดรวม
+- ทำ: ก่อนส่งงาน Codex A ให้ดูบรรทัดแรกของ log หลังส่ง ~30 วินาที (`grep "^ERROR: You" X.log`) / อย่าเชื่อ `codex-quota.py` อย่างเดียว เพราะ 2026-12-12 สคริปต์บอก A เหลือ 88% แต่ Codex ตอบ "usage limit ... try again at 5:41" (A-15 หมดกลางงาน, A-16 ไม่เริ่มเลย)
+- ทำ: ใน prompt สั่ง "เขียนรายงานทันทีที่ gate ผ่าน แล้วค่อย commit" เพราะ A-15 commit แล้วโควตาหมดก่อนเขียนรายงาน ต้องไล่อ่าน log เอง
+- ทำ: ใน drizzle `select({...})` ที่เป็น correlated subquery ให้ใช้ `exists(tx.select().from(t).where(eq(t.col, outer.col)))` / `tx.$count(t, where)` / อย่าใช้ ``sql`... ${s.plots.id}` `` ในฟิลด์ select เพราะ render เป็น `"id"` เฉยๆ แล้วไปจับคอลัมน์ของตาราง subquery (seed land titles เลือกแปลงผิดเงียบๆ)
+- ทำ: เพิ่มกฎใหม่ที่ทำให้สถานะเปลี่ยน → แยกคอลัมน์ "ผลตรวจ" กับ "ผลที่ใช้จริง" (review_eligibility vs procurement_eligibility) และให้ตัวนับ seed/เอกสาร TRL4 อิงผลตรวจ / อย่าเปลี่ยนตัวเลข design mix (60% GREEN, 80% purchases) เพราะ docs และเทสต์อ้างอยู่
+- ทำ: ถ้า WSL vercel หลุด login และ Windows `vercel build` พัง EPERM symlink → deploy จาก Windows CLI แบบ remote build `vercel deploy --prod --yes --build-env APP_RELEASE_SHA=$(git rev-parse HEAD)` + `.vercelignore` (.env*, .data, _codex_out) / อย่า copy token ข้ามเครื่อง; เช็ก `vercel whoami` ทั้ง WSL (binary `/root/.npm/_npx/a1c6c1c5f33a901d/node_modules/@vercel/vc-native-linux-x64/bin/vercel`) และ Windows ก่อนเริ่ม
+- ทำ: seed upgrade บน prod ต้องรัน `db:seed` ด้วย env `DATABASE_URL=<UNPOOLED>` + `SEED_DEMO_PASSWORD` จาก `.env.production.local` ผ่าน python wrapper ที่ไม่ print ค่า; นับแถวก่อน/หลัง migrate และหลัง seed ทุกครั้ง

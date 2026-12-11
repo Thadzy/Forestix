@@ -1,4 +1,6 @@
 import type { PlotGeometry } from "./domain";
+import { legacyPages } from "./navigation";
+export { dateTime } from "./dates";
 
 export const statuses = {
   model: { GREEN: ["GREEN", "green"], AMBER: ["AMBER", "amber"], RED: ["RED", "red"], NO_RESULT: ["ข้อมูลไม่พอ", "insufficient"] },
@@ -48,15 +50,22 @@ export type MapOverlap = {
 };
 
 export const quantity = (v: string | number | null | undefined, digits = 1, fixed = false) =>
-  v == null ? "—" : new Intl.NumberFormat("en", { minimumFractionDigits: fixed ? digits : 0, maximumFractionDigits: digits }).format(Number(v));
-export const percent = (v?: number | null) => v == null ? "—" : quantity(v, 1, true) + "%";
+  v == null ? "–" : new Intl.NumberFormat("en", { minimumFractionDigits: fixed ? digits : 0, maximumFractionDigits: digits }).format(Number(v));
+export const percent = (v?: number | null) => v == null ? "–" : quantity(v, 1, true) + "%";
 const localDate = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Bangkok", dateStyle: "short", timeStyle: "short" });
-export const dateTime = (v?: Date | string | null) => v ? localDate.format(new Date(v)) : "—";
-export const day = (v?: Date | string | null) => dateTime(v).slice(0, 10);
+export const day = (v?: Date | string | null) => v ? localDate.format(new Date(v)).slice(0, 10) : "—";
 export const url = (path: string, params: Record<string, string | number | undefined | null> = {}) => {
-  const search = new URLSearchParams();
+  const destination = Object.hasOwn(legacyPages, path) ? legacyPages[path]
+    : path.startsWith("/review/") ? path.replace("/review/", "/cases/") : path;
+  const [pathname, query] = destination === path ? [path, undefined] : destination.split("?");
+  const search = new URLSearchParams(query);
   for (const [key, value] of Object.entries(params)) if (value != null && value !== "") search.set(key, String(value));
-  return path + (search.size ? "?" + search.toString() : "");
+  if (query) {
+    // An old quota tab identifies a view within the new quota tab.
+    if (path === "/quota" && (params.tab === "balance" || params.tab === "alerts")) search.set("view", params.tab);
+    for (const [key, value] of new URLSearchParams(query)) search.set(key, value);
+  }
+  return pathname + (search.size ? "?" + search.toString() : "");
 };
 export function statusValue(plot: MapPlot, mode: ColorMode) {
   return mode === "model" ? plot.modelStatus ?? "NO_RESULT" : mode === "risk" ? plot.riskLevel ?? "INSUFFICIENT_DATA" : plot.finalVerifiedStatus;

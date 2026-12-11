@@ -11,7 +11,7 @@
 - 2026-12-06 Claude: B-02b verified (validate reproduced, no label leakage) + merged. B-03 dispatched.
 - 2026-12-06 21:15 Claude: B-03 partial (B quota exhausted). Visual review done → QA-06..10. B-03b scheduled after 00:50 reset.
 - 2026-12-06 ~22:05 Claude: B-03b (Codex A, D-018) partial — A quota exhausted. Reviewed; D-019 added. B-03c queued for Codex B after reset.
-- 2026-12-07 Claude: B-03 verified + merged; Neon woodsense-db (Singapore) provisioned by Firm; vercel CLI logged in as [redacted]; repo location pending Firm. B-04 dispatched.
+- 2026-12-07 Claude: B-03 verified + merged; Neon woodsense-db (Singapore) provisioned by Firm; vercel CLI logged in as [REDACTED]; repo location pending Firm. B-04 dispatched.
 - 2026-12-07 Codex B: B-04 implemented and verified on b-04-ops-ui. Chromium passed F3/F4/F7, all seven demo roles and both viewports. Both validation seeds passed, with 112 TP, 0 FP and 0 FN each. Typecheck, lint, 43 tests and build passed. See CODEX_B_REPORT.md.
 - 2026-12-07 20:20 Claude: B-04 verified (tests 43/43, validate 112/0/0 both seeds, visual OK) + merged; polish QA-13..16 → B-06. B-05 waits for B quota reset (18% < 30%, reset 00:08).
 - 2026-12-07 21:00 Claude: Gemini (aiorch) drafted docs/PRODUCT_REQUIREMENTS, DESIGN_SYSTEM, KNOWN_LIMITATIONS and found QA-14 root cause; Claude verified facts against .agents + code, fixed upload limit (4 MB), consent, hosting, QA items.
@@ -32,3 +32,8 @@
 - 2026-12-10 Claude: Forestix woodsense-web snapshot refreshed to main 179e3c4 (fast-forward push, redacted, secret-value check 0 hits); team status page updated for deploy #6.
 - 2026-12-10 Claude: B-11 + A-12 merged (R05–R11, R14, R15). Combined gate PASS. Deploy #7 approved; A-13 dispatched (migration 0008).
 - 2026-12-10 Claude: Deploy #7 live (2fa3286) incl. migration 0008 on Neon; production e2e 11/4/0.
+- 2026-12-10 Claude: Forestix woodsense-web snapshot → main 305c2dd (e4f3dd9, redacted, secret check 0); team status page updated for deploy #7.
+- 2026-12-10 Claude: A-14 (R12 R13, migrations 0009/0010) + B-12 (R16 R17 R18) merged → main bfd04c6. Combined gate PASS. Deploy #8 pending Firm approval.
+- 2026-12-12 Firm: "รอรวมแล้ว deploy รอบเดียว" → deploy #8 approved as ONE combined deploy (A-14 + B-12 + A-15 + B-13, migrations 0009–0011) after combined gate PASS + Claude UI check. Backup: tag/branch backup/pre-ux-2026-12-12 (7101f20).
+- 2026-12-12 Claude: A-15 + B-13 merged (main 08b709c). Combined gate PASS: test 270/270, validate 112/0/0, audit 0, build ok, e2e 23/23. Firm answered 4 scope questions → A-16 (deed→eligibility, admin farmer accounts) + B-14 (mobile, BE dates) dispatched; deploy #8 waits for them.
+- 2026-12-12 Claude: A-16 implemented by Claude (Codex queue stopped), G-A16 PASS, merged main 0cf099b. Deploy #8 LIVE (dpl_DyVNno44…, 0cf099b): Neon 0009–0012 + seed v6, prod e2e 11/15/0.

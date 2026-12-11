@@ -5,7 +5,7 @@ import { migrateDatabase } from "../../../database/migrate";
 import type { Role } from "@/shared/domain";
 import { uploadLimit } from "@/shared/operations";
 import { createDatabase } from "@/server/db/client";
-import { anomalyCases, auditLogs, cropSeasons, farmers, mlAnalysisResults, organizations, plots, riskAssessments, roles, suppliers, systemSettings, userRoles, users, yieldQuotas } from "@/server/db/schema";
+import { anomalyCases, auditLogs, cropSeasons, farmers, landDocuments, mlAnalysisResults, organizations, plots, riskAssessments, roles, suppliers, systemSettings, userRoles, users, yieldQuotas } from "@/server/db/schema";
 import { runDetection, listAnomalies } from "@/server/anomaly/service";
 import type { Mutation } from "@/server/domain/context";
 import { createPolicy, policyHistory, procurement } from "@/server/domain/policy";
@@ -21,7 +21,7 @@ import { modelFeedback, readPhoto } from "@/server/review/read";
 import { assignCase, decideCase, recordVisit } from "@/server/review/service";
 import { createTransaction, previewTransaction } from "@/server/transactions/service";
 
-const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL4sAAAAASUVORK5CYII=", "base64");
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVQImWNgaGAAAAEEAIEl6+oTAAAAAElFTkSuQmCC", "base64");
 const connection = createDatabase({ url: "", dataDir: "memory://" });
 const { db } = connection;
 const owned = { organizationId: randomUUID(), provenance: "SYNTHETIC" } as const;
@@ -58,8 +58,12 @@ beforeAll(async () => {
   await db.insert(plots).values({ ...owned, id: plotId, farmerId, code: "PLT-0001", district: "mueang nan",
     forestixRef: "FX-test", areaRai: "10", minLng: "100", maxLng: "100.1", minLat: "18", maxLat: "18.1",
     geometry: { type: "Polygon", coordinates: [[[100, 18], [100.1, 18], [100.1, 18.1], [100, 18.1], [100, 18]]] },
-    procurementEligibility: "ELIGIBLE", finalVerifiedStatus: "VERIFIED_OK",
+    procurementEligibility: "ELIGIBLE", reviewEligibility: "ELIGIBLE", finalVerifiedStatus: "VERIFIED_OK",
   });
+  const title = Buffer.from("%PDF-1.4\n%%EOF\n");
+  await db.insert(landDocuments).values({ ...owned, plotId, docType: "CHANOTE", docNumber: "T-1", bytes: title,
+    byteSize: title.length, contentType: "application/pdf", filename: "title.pdf", status: "VERIFIED",
+    createdBy: one.actor.id, reviewedBy: one.actor.id, reviewedAt: new Date() });
   await db.insert(mlAnalysisResults).values({
     ...owned, id: modelId, plotId, adapterMode: "MOCK", modelStatus: "GREEN", modelVersion: "fixture",
   });
@@ -85,7 +89,9 @@ it("keeps eligibility until a different officer confirms, stores the visit and e
   form.set("outcome", "ENCROACHMENT");
   form.set("photo", new File([png], "visit.png", { type: "image/png" }));
   const visit = await recordVisit(db, one, caseId, form) as { id: string };
-  await expect(readPhoto(db, monitor.actor, visit.id)).resolves.toEqual({ bytes: png, contentType: "image/png" });
+  expect(await readPhoto(db, monitor.actor, visit.id)).toEqual({
+    bytes: (await visitPhoto(new File([png], "visit.png", { type: "image/png" })))?.bytes, contentType: "image/png",
+  });
   await expect(readPhoto(db, otherOrg, visit.id)).rejects.toMatchObject({ status: 404 });
 
   await db.insert(mlAnalysisResults).values({
@@ -292,12 +298,11 @@ describe("model labelling", () => {
 });
 
 it("checks actual image signatures and the exact photo limit", async () => {
-  await expect(visitPhoto(new File([png], "ok.png", { type: "image/png" }))).resolves.toMatchObject({ byteSize: png.length });
-  await expect(visitPhoto(new File([new Uint8Array([255, 216, 255, 217])], "ok.jpg", { type: "image/jpeg" }))).resolves.toBeTruthy();
+  await expect(visitPhoto(new File([png], "ok.png", { type: "image/png" }))).resolves.toMatchObject({ contentType: "image/png" });
   await expect(visitPhoto(new File([png], "spoof.jpg", { type: "image/jpeg" }))).rejects.toMatchObject({ status: 415 });
   await expect(visitPhoto(new File([png], "bad.svg", { type: "image/svg+xml" }))).rejects.toMatchObject({ status: 415 });
   const padded = new Uint8Array(uploadLimit);
   padded.set(png);
-  await expect(visitPhoto(new File([padded], "limit.png", { type: "image/png" }))).resolves.toMatchObject({ byteSize: uploadLimit });
+  await expect(visitPhoto(new File([padded], "limit.png", { type: "image/png" }))).resolves.toMatchObject({ contentType: "image/png" });
   await expect(visitPhoto(new File([padded, new Uint8Array(1)], "large.png", { type: "image/png" }))).rejects.toMatchObject({ status: 413 });
 });

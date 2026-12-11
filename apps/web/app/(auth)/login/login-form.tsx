@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useRef, useState } from "react";
-import { ArrowUpRight, LoaderCircle } from "lucide-react";
+import { LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { demoAccounts, demoEmail, roleLabels } from "@/shared/domain";
 import { login } from "./actions";
@@ -45,7 +45,7 @@ export function LoginForm({ demoPassword }: { demoPassword?: string }) {
                         passwordInput.current.focus();
                       }
                     }}>
-                      {email}<ArrowUpRight aria-hidden="true" />
+                      {email}
                     </button>
                   </td>
                 </tr>

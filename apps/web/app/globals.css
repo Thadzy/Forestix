@@ -152,6 +152,7 @@ input.field::placeholder { color: var(--slate-500); }
 .app-shell[data-collapsed="true"] .sidebar :is(a, .sidebar-brand) { justify-content: center; padding-inline: 0; }
 .app-shell[data-collapsed="true"] .sidebar-footer { text-align: center; padding-inline: 0; }
 .app-body { min-width: 0; }
+.topbar .mobile-nav-toggle { display: none; }
 .topbar {
   height: 52px;
   display: flex;
@@ -262,6 +263,7 @@ input.field::placeholder { color: var(--slate-500); }
 
 .login-layout { min-height: 100dvh; display: grid; grid-template-columns: 40% minmax(0, 1fr); background: var(--surface); }
 .login-brand { display: flex; flex-direction: column; justify-content: space-between; gap: 32px; background: var(--forest-900); color: var(--nav-fg); padding: 48px; font-size: 15px; }
+.login-brand p { text-wrap: pretty; }
 .wordmark { color: white; font-size: 28px; line-height: 36px; font-weight: 600; margin-bottom: 12px; }
 .login-demo { font-size: 12px; line-height: 18px; }
 .login-content { display: grid; align-content: center; justify-items: center; padding: 48px 24px; }
@@ -279,28 +281,38 @@ input.field::placeholder { color: var(--slate-500); }
 .demo-accounts tbody tr { border-top: 1px solid var(--slate-200); }
 .account-link { color: var(--forest-700); display: inline-flex; align-items: center; gap: 4px; text-align: left; font-family: var(--number-font); }
 .account-link:hover { text-decoration: underline; }
-.account-link svg { width: 14px; height: 14px; }
 
 @media (max-width: 1023px) {
+  .app-shell, .app-shell[data-collapsed="true"] { display: block; }
+  .sidebar, .topbar .desktop-nav-toggle { display: none; }
+  .topbar .mobile-nav-toggle { display: inline-flex; }
+  .topbar .user-menu summary .user-name { display: none; }
   .page-content { padding: 16px; }
   .topbar button[data-slot], .topbar .icon-button, .topbar .field, .dialog-content .icon-button { min-height: 40px; }
-  .topbar button[data-slot]:has(svg:only-child), .user-menu summary { min-width: 40px; }
+  .topbar button[data-slot]:has(svg:only-child), .user-menu summary, .dialog-close { min-width: 40px; }
+  .dialog-content { top: max(12px, env(safe-area-inset-top)); max-height: calc(100dvh - max(24px, env(safe-area-inset-top) + env(safe-area-inset-bottom))); }
   .palette-results a { min-height: 40px; }
+  .demo-link { min-height: 40px; }
+  .user-popover button { min-height: 40px; }
+  .user-popover { max-width: min(260px, calc(100vw - 16px)); overflow-wrap: anywhere; }
+  .login-form .field, .account-link { min-height: 40px; }
+  .account-link { overflow-wrap: anywhere; display: inline-block; }
 }
 @media (max-width: 767px) {
-  .app-shell, .app-shell[data-collapsed="true"] { display: block; }
-  .sidebar, .topbar-title, .season-control span, .demo-pill, .user-menu summary .user-name, .user-menu summary svg:last-child, .palette-trigger :is(span, kbd) { display: none; }
+  .topbar-title, .season-control span, .demo-pill, .user-menu summary :is(.user-name, .user-role, svg:last-child), .palette-trigger :is(span, kbd) { display: none; }
   .topbar { padding-inline: 8px; gap: 8px; }
-  .topbar-controls { gap: 8px; }
-  .demo-banner { padding-inline: 12px; align-items: start; }
-  .demo-banner svg { margin-top: 2px; }
+  .topbar-controls { gap: 8px; flex: 1; }
+  .topbar .season-control { flex: 1; min-width: 0; }
+  .season-control select { width: 100%; }
+  .topbar .palette-trigger { min-width: 40px; padding-inline: 0; }
+  .demo-banner { padding-inline: 12px; }
   .page-content { padding: 12px; }
   .login-layout { display: block; }
   .login-brand { padding: 24px 16px; gap: 12px; }
-  .login-content { padding: 24px 12px; }
-  .login-form .field { height: 40px; }
-  .account-link { min-height: 40px; }
-  .demo-accounts th, .demo-accounts td { padding: 4px 8px; }
+  .login-content { padding: 24px 16px; }
+  .demo-accounts table { table-layout: fixed; }
+  .demo-accounts th, .demo-accounts td { padding: 4px 8px; white-space: normal; }
+  .demo-accounts th:first-child { width: 32%; }
 }
 .mobile-nav {
   top: 0;

@@ -50,4 +50,5 @@ export type ImportRow = {
 export type ImportSummary = {
   total: number; valid: number; invalid: number; skipped?: number; warned?: number; inserted?: number; jobId?: string;
   preview?: ImportRow[]; errors: ImportRow[]; outsideNan?: number;
+  rowsDone?: number; chunkFailures?: { firstRow: number; lastRow: number }[]; finalizationFailed?: boolean;
 };

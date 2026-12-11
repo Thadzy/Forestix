@@ -42,6 +42,7 @@
     "pg": "^8",
     "react": "^19",
     "react-dom": "^19",
+    "sharp": "^0.35.6",
     "tailwind-merge": "^3",
     "terra-draw": "^1.40.0",
     "terra-draw-maplibre-gl-adapter": "^1.5.0",

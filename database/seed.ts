@@ -3,11 +3,12 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { loadEnvConfig } from "@next/env";
 import { hash } from "bcryptjs";
-import { and, count, eq, like, sql, type SQL } from "drizzle-orm";
+import { and, count, eq, like, notExists, sql, type SQL } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import { anomalyTypes, demoAccounts, demoEmail, roleCodes } from "../apps/web/src/shared/domain";
 import { refreshDetection } from "../apps/web/src/server/anomaly/service";
+import { syncPlotEligibility } from "../apps/web/src/server/land-documents/eligibility";
 import { audit, lockOrganization, type Mutation } from "../apps/web/src/server/domain/context";
 import { riskDefaults } from "../apps/web/src/server/domain/policy";
 import { writeAudit } from "../apps/web/src/server/audit/write";
@@ -32,7 +33,7 @@ const at = new Date("2025-10-31T17:00:00.000Z");
 const organizationId = seedUuid("organization");
 const admin = seedUuid("user:ADMIN");
 const reviewer = seedUuid("user:officer1");
-const seedVersion = 4;
+const seedVersion = 6;
 const engineContext: Mutation = {
   actor: { id: admin, name: "ADMIN", organizationId, roles: ["ADMIN"], supplierId: null, sessionId: admin },
   provenance: "SYNTHETIC",
@@ -252,6 +253,50 @@ function flows(plots: PlotRow[], plan: ScenarioPlan, seed: number, modelRed: Set
   return { lots, transactions, movements, edges, intakes, consumed, transactionLabels };
 }
 
+async function seedFarmerAccount(tx: Transaction, passwordHash: string) {
+  const { role, account, name } = demoAccounts.find(({ role }) => role === "FARMER")!;
+  const farmerId = seedUuid("farmer:0"); // Owns plots at indices 0 and 120 in both datasets.
+  const user = record("user:" + account);
+  const [existing] = await tx.select({ id: s.users.id }).from(s.users)
+    .where(and(eq(s.users.id, user.id), eq(s.users.organizationId, organizationId)));
+  if (existing) return;
+  await tx.insert(s.users).values({ ...user, farmerId, email: demoEmail(account), name, passwordHash, createdBy: null });
+  await tx.insert(s.roles).values({ code: role, provenance: "SYNTHETIC" }).onConflictDoNothing();
+  await tx.insert(s.userRoles).values({ ...record("assignment:" + user.id), userId: user.id, role });
+  await audit(tx, engineContext, "CREATE_DEMO_FARMER_ACCOUNT", "users", user.id, { role, farmerId });
+}
+
+// Minimal valid PDF used as the demo land title file.
+const demoTitlePdf = Buffer.from("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[]/Count 0>>endobj\n"
+  + "trailer<</Root 1 0 R>>\n%%EOF\n");
+const pendingTitleDemoPlots = 2;
+
+/** Gives every reviewed-eligible plot a verified demo title, except a few left pending to demonstrate the flow. */
+async function seedLandDocuments(tx: Transaction) {
+  const org = eq(s.plots.organizationId, organizationId);
+  const rows = await tx.select({
+    id: s.plots.id, code: s.plots.code, provenance: s.plots.provenance,
+    sales: tx.$count(s.transactions, and(eq(s.transactions.sourcePlotId, s.plots.id), eq(s.transactions.organizationId, s.plots.organizationId))),
+  }).from(s.plots).where(and(org, eq(s.plots.reviewEligibility, "ELIGIBLE"),
+    notExists(tx.select({ id: s.landDocuments.id }).from(s.landDocuments).where(and(
+      eq(s.landDocuments.plotId, s.plots.id), eq(s.landDocuments.organizationId, s.plots.organizationId))))))
+    .orderBy(s.plots.code);
+  if (!rows.length) return;
+  const pending = new Set([...rows].sort((a, b) => a.sales - b.sales || a.code.localeCompare(b.code))
+    .slice(0, pendingTitleDemoPlots).map(({ id }) => id));
+  const reviewedAt = new Date(at);
+  await tx.insert(s.landDocuments).values(rows.map((plot, i) => ({
+    ...base, id: seedUuid("land-title:" + plot.id), provenance: plot.provenance, createdBy: reviewer, plotId: plot.id,
+    docType: "CHANOTE" as const, docNumber: "DEMO-" + String(10001 + i), bytes: demoTitlePdf, byteSize: demoTitlePdf.length,
+    contentType: "application/pdf", filename: "demo-title-" + plot.code + ".pdf",
+    ...(pending.has(plot.id) ? { status: "PENDING" as const }
+      : { status: "VERIFIED" as const, reviewedBy: admin, reviewedAt }),
+  })));
+  for (const id of pending) await syncPlotEligibility(tx, engineContext, id, { seed: "pending land title demo" });
+  await audit(tx, engineContext, "SEED_LAND_DOCUMENTS", "organizations", organizationId,
+    { verified: rows.length - pending.size, pending: pending.size });
+}
+
 export async function seedDatabase(db: Database, input: string, seed = demoSeed) {
   const password = seedPasswordSchema.parse(input);
   async function existingSeed(reader: Database | Transaction) {
@@ -261,7 +306,7 @@ export async function seedDatabase(db: Database, input: string, seed = demoSeed)
     const [marker] = await reader.select({ version: s.systemSettings.version, value: s.systemSettings.value })
       .from(s.systemSettings).where(and(eq(s.systemSettings.organizationId, org.id), eq(s.systemSettings.key, "demo_seed")))
       .orderBy(sql`${s.systemSettings.version} desc`).limit(1);
-    if (!marker || ![3, seedVersion].includes(marker.version) || (marker.value as { seed?: number } | null)?.seed !== seed) {
+    if (!marker || ![3, 4, 5, seedVersion].includes(marker.version) || (marker.value as { seed?: number } | null)?.seed !== seed) {
       throw new Error("Existing demo data uses a different seed version or RNG seed. Stop the dev server and run npm run db:seed -- --reset for local PGlite, or use a fresh database.");
     }
     return marker.version;
@@ -272,22 +317,27 @@ export async function seedDatabase(db: Database, input: string, seed = demoSeed)
   if (previous !== null) {
     if (previous < seedVersion) await transact(db, async (tx) => {
       await lockOrganization(tx, engineContext.actor);
-      if (await existingSeed(tx) === seedVersion) return;
-      for (const { id, phone } of farmers) {
-        await tx.update(s.farmers).set({ phone, updatedAt: new Date() }).where(and(
-          eq(s.farmers.organizationId, organizationId), eq(s.farmers.id, id),
-          eq(s.farmers.provenance, "SYNTHETIC"), like(s.farmers.phone, "SYN-PHONE-%"),
-        ));
+      const current = await existingSeed(tx);
+      if (current === seedVersion) return;
+      if (current === 3) {
+        for (const { id, phone } of farmers) {
+          await tx.update(s.farmers).set({ phone, updatedAt: new Date() }).where(and(
+            eq(s.farmers.organizationId, organizationId), eq(s.farmers.id, id),
+            eq(s.farmers.provenance, "SYNTHETIC"), like(s.farmers.phone, "SYN-PHONE-%"),
+          ));
+        }
+        await audit(tx, engineContext, "UPDATE_SEED_CONTACTS", "organizations", organizationId, { version: 4 }, { version: 3 });
       }
+      await seedFarmerAccount(tx, await hash(password, 12));
+      await seedLandDocuments(tx);
       await tx.update(s.systemSettings).set({ version: seedVersion, updatedAt: new Date() }).where(and(
-        eq(s.systemSettings.organizationId, organizationId), eq(s.systemSettings.key, "demo_seed"), eq(s.systemSettings.version, 3),
+        eq(s.systemSettings.organizationId, organizationId), eq(s.systemSettings.key, "demo_seed"), eq(s.systemSettings.version, previous),
       ));
-      await audit(tx, engineContext, "UPDATE_SEED_CONTACTS", "organizations", organizationId, { version: seedVersion }, { version: previous });
     });
     return seedCounts(db);
   }
   const [data, passwordHash] = await Promise.all([seedPlots(seed, plan), hash(password, 12)]);
-  const people = demoAccounts.map(({ role, account, name }) => ({
+  const people = demoAccounts.filter(({ role }) => role !== "FARMER").map(({ role, account, name }) => ({
     ...record("user:" + (role === "ADMIN" ? role : account)), role, email: demoEmail(account), name,
     passwordHash, createdBy: null,
   }));
@@ -311,6 +361,7 @@ export async function seedDatabase(db: Database, input: string, seed = demoSeed)
     ...bounds(item.geometry), areaRai: item.areaRai, farmerId: farmers[i % farmers.length].id,
     finalVerifiedStatus: verified.has(item.code) ? "VERIFIED_OK" : provisionalOverrides.has(item.code) ? "NOT_ELIGIBLE" : "PENDING",
     procurementEligibility: verified.has(item.code) ? "ELIGIBLE" : provisionalOverrides.get(item.code) ?? "PENDING_REVIEW",
+    reviewEligibility: verified.has(item.code) ? "ELIGIBLE" : provisionalOverrides.get(item.code) ?? "PENDING_REVIEW",
     provenance: item.label ? "FORESTIX_TRAIN" : "SYNTHETIC",
   }));
   const evidence = await Promise.all(data.training.map(async ({ code, result }) => {
@@ -374,6 +425,7 @@ export async function seedDatabase(db: Database, input: string, seed = demoSeed)
       reason: "Demo seed version and RNG seed", effectiveAt: policy.effectiveAt,
     }]);
     await tx.insert(s.farmers).values(farmers);
+    await seedFarmerAccount(tx, passwordHash);
     await tx.insert(s.vehicles).values(vehicles);
     await tx.insert(s.plots).values(plots);
     await tx.insert(s.plotVersions).values(plots.map((plot) => ({
@@ -412,6 +464,7 @@ export async function seedDatabase(db: Database, input: string, seed = demoSeed)
       entity: "organizations", entityId: organizationId, at, provenance: "SYNTHETIC",
       after: { plots: plots.length, transactions: transactions.length, labels: labels.length, version: seedVersion, seed },
     });
+    await seedLandDocuments(tx);
     await refreshDetection(tx, engineContext);
   });
   return seedCounts(db);
@@ -446,13 +499,16 @@ export async function seedCounts(db: Database) {
   ];
   const [distribution] = await db.select({
     greenPlots: sql<number>`count(*) filter (where ${s.mlAnalysisResults.modelStatus} = 'GREEN')::int`,
+    // Field-review result: the designed mix, before the land-title rule holds some plots back.
     eligibleGreenPlots: sql<number>`count(*) filter (where ${s.mlAnalysisResults.modelStatus} = 'GREEN'
-      and ${s.plots.procurementEligibility} = 'ELIGIBLE')::int`,
+      and ${s.plots.reviewEligibility} = 'ELIGIBLE')::int`,
+    awaitingTitlePlots: sql<number>`count(*) filter (where ${s.plots.reviewEligibility} = 'ELIGIBLE'
+      and ${s.plots.procurementEligibility} = 'PENDING_REVIEW')::int`,
   }).from(s.plots).innerJoin(s.mlAnalysisResults, eq(s.mlAnalysisResults.plotId, s.plots.id))
     .where(and(eq(s.plots.organizationId, organizationId), eq(s.mlAnalysisResults.analyzedAt, at)));
   const [purchases] = await db.select({
     purchases: count(),
-    eligiblePurchases: sql<number>`count(*) filter (where ${s.plots.procurementEligibility} = 'ELIGIBLE')::int`,
+    eligiblePurchases: sql<number>`count(*) filter (where ${s.plots.reviewEligibility} = 'ELIGIBLE')::int`,
   }).from(s.transactions).leftJoin(s.plots, eq(s.transactions.sourcePlotId, s.plots.id))
     .where(and(eq(s.transactions.organizationId, organizationId), eq(s.transactions.type, "PURCHASE")));
   return { ...Object.fromEntries(names.map((name, i) => [name, entries[i]])), ...distribution, ...purchases };

@@ -2,7 +2,7 @@ import type { latestValidationPair } from "@/server/validation/service";
 import { EmptyState } from "./empty-state";
 
 const percent = (value: number | null) => value === null ? "—" : `${(value * 100).toFixed(1)}%`;
-const timestamp = new Intl.DateTimeFormat("th-TH", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Bangkok" });
+import { dateTime } from "@/shared/dates";
 
 export function ValidationTable({ runs }: { runs: Awaited<ReturnType<typeof latestValidationPair>> }) {
   if (!runs.length) return <EmptyState title="ยังไม่มีผล Validation ทั้งสองชุด" body="รัน npm run validate เพื่อบันทึกผล" />;
@@ -13,7 +13,7 @@ export function ValidationTable({ runs }: { runs: Awaited<ReturnType<typeof late
       {runs.map(({ id, dataset, rngSeed, createdAt, gitSha, metrics }) => (
         <section key={id} className="flex flex-col gap-2">
           <h2 className="text-lg font-semibold">{dataset} · {rngSeed}</h2>
-          <p className="text-sm text-muted-foreground"><time dateTime={createdAt.toISOString()}>{timestamp.format(createdAt)}</time> · <code>{gitSha.slice(0, 12)}</code></p>
+          <p className="text-sm text-muted-foreground"><time dateTime={createdAt.toISOString()}>{dateTime(createdAt)}</time> · <code>{gitSha.slice(0, 12)}</code></p>
           <div className="overflow-x-auto rounded-md border border-border bg-surface">
             <table className="w-full text-left text-sm">
               <caption className="sr-only">{dataset} validation</caption>

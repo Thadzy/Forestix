@@ -17,6 +17,7 @@ export const quotaQuery = pageQuery.extend(uuidQuery.shape).extend({
   filter: z.literal("over").optional(),
 });
 export const pendingEligibilityLabel = "ยังไม่ยืนยันสิทธิ์";
+export const awaitingTitleLabel = "รอเอกสารสิทธิ์";
 export function salesEligibility(plot: Pick<RegistryPlot, "procurementEligibility" | "finalVerifiedStatus" | "model">) {
   const clearedRed = plot.procurementEligibility === "ELIGIBLE" && plot.finalVerifiedStatus === "VERIFIED_OK"
     && plot.model?.confirmedFalsePositive;
@@ -42,7 +43,8 @@ export function quotaSummary(plot: RegistryPlot, seasonId: string, policy: Polic
     salesToCapPct: cap > 0 ? consumed / cap * 100 : null,
     overQuota: consumed > cap, ineligibleSales: consumed > 0 && saleStatus === "INELIGIBLE",
     provisionalSales: consumed > 0 && saleStatus === "PROVISIONAL",
-    eligibilityLabel: plot.procurementEligibility === "PENDING_REVIEW" ? pendingEligibilityLabel : null,
+    eligibilityLabel: plot.procurementEligibility === "PENDING_REVIEW"
+      ? plot.reviewEligibility === "ELIGIBLE" ? awaitingTitleLabel : pendingEligibilityLabel : null,
     policyVersion: policy.version,
   };
 }

@@ -1,16 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { openStatuses, refreshDetection } from "../anomaly/service";
 import { findingKey } from "../anomaly/detectors";
 import { orgScope, requireDifferentConfirmer, type SessionUser } from "../auth/access";
 import type { Database, Transaction } from "../db/client";
-import { anomalyCases, factoryIntakes, lots, lotTransfers, transactions } from "../db/schema";
+import { anomalyCases, factoryIntakes, lots, lotTransfers, transactions, yieldQuotas } from "../db/schema";
 import {
   audit, bangkokDate, conflict, detectionRoles, grams, invalid, kg, missing, mutate, ownedBy, page, pageQuery,
   permitsSupplierWrite, transactionWriters, uuidQuery, weightSql, type Mutation, type Reader,
 } from "../domain/context";
-import { commerce, indexById, posted, registry, type TxnRow } from "../domain/data";
+import { commerce, indexById, posted, registry, type Commerce, type Registry, type TxnRow } from "../domain/data";
 import { procurement } from "../domain/policy";
 import { RequestError } from "../http";
 import { pendingEligibilityLabel, quotaKey, quotaStorage, salesEligibility } from "../quota/service";
@@ -22,8 +22,12 @@ import { post, postCorrection } from "./posting";
 export async function transactionState(db: Reader, actor: SessionUser) {
   const [reg, data, policy] = await Promise.all([registry(db, actor), commerce(db, actor), procurement(db, actor)]);
   const lastCode = data.transactions.reduce((last, { code }) => Math.max(last, transactionSequence(code)), 0);
+  return buildState(reg, data, policy, lastCode + 1);
+}
+
+function buildState(reg: Registry, data: Commerce, policy: Awaited<ReturnType<typeof procurement>>, nextCode: number) {
   return {
-    reg, data, policy, nextCode: lastCode + 1, suppliers: indexById(reg.suppliers), plots: indexById(reg.plots), lots: indexById(data.lots),
+    reg, data, policy, nextCode, suppliers: indexById(reg.suppliers), plots: indexById(reg.plots), lots: indexById(data.lots),
     vehicles: indexById(reg.vehicles), seasons: indexById(reg.seasons),
     references: new Map(data.transactions.filter((row) => row.externalRef).map((row) => [normalizeRef(row.externalRef!), row])),
     hashes: new Map([...data.transactions].sort((a, b) => txnOrder(b, a)).filter((row) => !row.refTransactionId)
@@ -32,6 +36,51 @@ export async function transactionState(db: Reader, actor: SessionUser) {
   };
 }
 type State = Awaited<ReturnType<typeof transactionState>>;
+
+export async function transactionWriteState(db: Reader, actor: SessionUser, rows: CreateTransaction[]): Promise<State> {
+  const ids = (keys: (keyof CreateTransaction)[]) => [...new Set(rows.flatMap((row) =>
+    keys.flatMap((key) => typeof row[key] === "string" ? [row[key] as string] : [])))];
+  const plotIds = ids(["sourcePlotId"]);
+  const seasonIds = ids(["seasonId"]);
+  const lotIds = ids(["lotId", "sourceLotId", "targetLotId"]);
+  const refs = new Set(ids(["externalRef"]).map(normalizeRef));
+  const hashes = [...new Set(rows.map(documentHash))];
+  const [reg, policy, selectedLots, peers, quotas, [sequence], reachableEdges] = await Promise.all([
+    registry(db, actor, { plotIds, seasonIds, supplierIds: ids(["supplierId", "counterpartyId"]),
+      vehicleIds: ids(["vehicleId"]), validationOnly: true }),
+    procurement(db, actor),
+    lotIds.length ? db.select().from(lots).where(and(orgScope(lots.organizationId, actor), inArray(lots.id, lotIds))) : [],
+    db.select().from(transactions).where(and(orgScope(transactions.organizationId, actor),
+      or(inArray(transactions.externalRef, [...refs]), inArray(transactions.documentHash, hashes)))),
+    plotIds.length ? db.select().from(yieldQuotas).where(and(orgScope(yieldQuotas.organizationId, actor),
+      inArray(yieldQuotas.plotId, plotIds), inArray(yieldQuotas.seasonId, seasonIds))) : [],
+    db.select({ last: sql<string | null>`max(substring(${transactions.code} from '^TXN-([0-9]+)$')::numeric)` })
+      .from(transactions).where(orgScope(transactions.organizationId, actor)),
+    // The cycle check follows all descendants of an explicitly selected transfer target.
+    loadTransferEdges(db, actor, rows),
+  ]);
+  const peerIds = peers.filter((row) => row.externalRef && refs.has(row.externalRef)).map(({ id }) => id);
+  const referenceEdges = peerIds.length ? await db.select().from(lotTransfers).where(and(
+    orgScope(lotTransfers.organizationId, actor), inArray(lotTransfers.transactionId, peerIds),
+  )) : [];
+  const edges = [...indexById([...reachableEdges, ...referenceEdges]).values()];
+  return buildState(reg, { lots: selectedLots, transactions: peers, quotas, edges, ledger: [], intakes: [] },
+    policy, Number(sequence.last ?? 0) + 1);
+}
+
+async function loadTransferEdges(db: Reader, actor: SessionUser, rows: CreateTransaction[]) {
+  const targets = [...new Set(rows.flatMap(({ type, targetLotId }) => type === "TRANSFER" && targetLotId ? [targetLotId] : []))];
+  if (!targets.length) return [];
+  const descendants = sql`with recursive reachable(id) as (
+    select ${lots.id} from ${lots} where ${and(orgScope(lots.organizationId, actor), inArray(lots.id, targets))}
+    union
+    select ${lotTransfers.childLotId} from ${lotTransfers}
+      join reachable on ${lotTransfers.parentLotId} = reachable.id
+      where ${orgScope(lotTransfers.organizationId, actor)}
+  ) select id from reachable`;
+  return db.select().from(lotTransfers).where(and(orgScope(lotTransfers.organizationId, actor),
+    sql`${lotTransfers.parentLotId} in (${descendants})`));
+}
 type Warning = { code: string; message: string; kg?: number; transactionId?: string };
 
 function validateCreate(state: State, actor: SessionUser, row: CreateTransaction) {
@@ -99,7 +148,8 @@ export function previewRow(state: State, actor: SessionUser, input: unknown) {
 }
 
 export async function previewTransaction(db: Reader, actor: SessionUser, input: unknown) {
-  const { warnings, blocked, hash } = previewRow(await transactionState(db, actor), actor, input);
+  const payload = createSchema.parse(input);
+  const { warnings, blocked, hash } = previewRow(await transactionWriteState(db, actor, [payload]), actor, payload);
   return { warnings, blocked, documentHash: hash };
 }
 
@@ -124,13 +174,17 @@ export function advancePreview(state: State, plan: Planned, record: TxnRow, incl
   }
 }
 
-export async function insertTransaction(tx: Transaction, ctx: Mutation, state: State, plan: Planned) {
-  const { row, peer, ref, hash, plot, blocked, warnings } = plan;
+export function assertCanInsertTransaction(plan: Planned) {
+  const { row, blocked, warnings } = plan;
   if (plan.existing) throw conflict("เลขอ้างอิงภายนอกซ้ำ");
   if (blocked) throw invalid("นโยบายระงับรายการที่เกินโควตา");
   if (warnings.some(({ code }) => code !== "SAME_DOCUMENT_HASH" && code !== "SALES_ON_PENDING_PLOT") && !row.acknowledgeWarnings) {
     throw invalid("กรุณารับทราบคำเตือนก่อนบันทึกธุรกรรม");
   }
+}
+
+export async function insertTransaction(tx: Transaction, ctx: Mutation, state: State, plan: Planned) {
+  const { row, peer, ref, hash, plot, warnings } = plan;
   const autoLot = async (holderId: string) => {
     const result = await insertLot(tx, ctx, holderId, row.seasonId);
     return result;
@@ -173,13 +227,14 @@ export async function insertTransaction(tx: Transaction, ctx: Mutation, state: S
 export function createTransaction(db: Database, ctx: Mutation, input: unknown, requireAcknowledgement = false) {
   const payload = createSchema.parse(input);
   return mutate(db, ctx, transactionWriters, async (tx) => {
-    const state = await transactionState(tx, ctx.actor);
+    const state = await transactionWriteState(tx, ctx.actor, [payload]);
     const plan = previewRow(state, ctx.actor, payload);
     if (requireAcknowledgement && !plan.existing && !plan.blocked && plan.warnings.length && !payload.acknowledgeWarnings) {
       throw invalid("กรุณารับทราบคำเตือนก่อนบันทึกธุรกรรม");
     }
+    assertCanInsertTransaction(plan);
     const result = await insertTransaction(tx, ctx, state, plan);
-    await refreshDetection(tx, ctx, payload.seasonId);
+    await refreshDetection(tx, ctx, payload.seasonId, [result.transaction]);
     return result;
   });
 }

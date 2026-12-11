@@ -103,7 +103,7 @@ function CaseControls(props: Controls & { imagery?: Pair }) {
   return <section className="work-panel detail-block">
     <SectionHeader title="จัดการเคส" />
     {legacyPending || awaiting ? <div className="work-actions">
-        {legacyPending ? <p className="muted">ผลตัดสินนี้รอยืนยันในศูนย์ Anomaly</p>
+        {legacyPending ? <p className="muted">รอเจ้าหน้าที่อีกคนยืนยันผล</p>
           : canConfirm ? <Button type="button" onClick={() => open("confirm")}>ยืนยันผลและปิดเคส</Button>
             : <p className="muted">รอเจ้าหน้าที่อีกคนยืนยันผล</p>}
         {canSendBack && <Button type="button" variant="outline" onClick={() => open("send_back")}>ส่งกลับให้ตรวจเพิ่ม</Button>}

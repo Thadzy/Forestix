@@ -2,10 +2,11 @@ import { and, asc, count, eq, gt, inArray, isNotNull, ne } from "drizzle-orm";
 import { landReviewTypes } from "../src/shared/review";
 import { createDatabase } from "../src/server/db/client";
 import { anomalyCases, mlAnalysisResults, plots } from "../src/server/db/schema";
+import { localDataDir } from "./target";
 
 async function seedReviewPrecondition() {
-  if (process.env.DATABASE_URL !== "" || process.env.PGLITE_DATA_DIR !== ".data/e2e") {
-    throw new Error("The E2E fixture requires the isolated .data/e2e database");
+  if (process.env.DATABASE_URL !== "" || process.env.PGLITE_DATA_DIR !== localDataDir) {
+    throw new Error("The E2E fixture requires the isolated database for this port");
   }
 
   const { db, close } = createDatabase();

@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { orgScope, type SessionUser } from "../auth/access";
 import type { Transaction } from "../db/client";
@@ -8,15 +8,17 @@ import { registry } from "../domain/data";
 import type { Entities } from "../anomaly/detectors";
 import type { assess } from "./engine";
 
-export async function latestRisk(db: Reader, actor: SessionUser, seasonId?: string) {
+export async function latestRisk(db: Reader, actor: SessionUser, seasonId?: string, plotIds?: string[]) {
   return db.selectDistinctOn([riskAssessments.plotId, riskAssessments.seasonId]).from(riskAssessments)
-    .where(and(orgScope(riskAssessments.organizationId, actor), seasonId ? eq(riskAssessments.seasonId, seasonId) : undefined))
+    .where(and(orgScope(riskAssessments.organizationId, actor), seasonId ? eq(riskAssessments.seasonId, seasonId) : undefined,
+      plotIds ? inArray(riskAssessments.plotId, plotIds) : undefined))
     .orderBy(riskAssessments.plotId, riskAssessments.seasonId, desc(riskAssessments.analyzedAt), desc(riskAssessments.createdAt), desc(riskAssessments.id));
 }
 
-export async function storeAssessments(tx: Transaction, ctx: Mutation, values: ReturnType<typeof assess>, seasonId?: string) {
+export async function storeAssessments(tx: Transaction, ctx: Mutation, values: ReturnType<typeof assess>, seasonId?: string, plotIds?: string[]) {
+  if (!values.length) return 0;
   const key = (row: { plotId: string; seasonId: string | null }) => row.plotId + ":" + row.seasonId;
-  const prior = new Map((await latestRisk(tx, ctx.actor, seasonId)).map((row) => [key(row), row]));
+  const prior = new Map((await latestRisk(tx, ctx.actor, seasonId, plotIds)).map((row) => [key(row), row]));
   const signature = (row: Pick<typeof riskAssessments.$inferSelect, "level" | "score" | "reasons" | "rulesVersion">) => JSON.stringify([
     row.level, row.score, row.rulesVersion,
     row.reasons.map((reason) => [reason.code, reason.points, reason.message_th, reason.evidence_ref]),

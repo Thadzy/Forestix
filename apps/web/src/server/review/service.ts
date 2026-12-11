@@ -11,6 +11,7 @@ import { audit, conflict, invalid, missing, mutate, ownedBy, type Mutation } fro
 import { RequestError } from "../http";
 import { imageryEvidence, imageryPair, savedImagery } from "../imagery/review-evidence";
 import { lockQuota, updateQuota } from "../quota/service";
+import { effectiveEligibility, hasVerifiedTitle } from "../land-documents/eligibility";
 import { feedbackLabel } from "./feedback";
 import { visitPhoto } from "./photo";
 
@@ -143,7 +144,8 @@ async function finish(tx: Transaction, ctx: Mutation, row: Case, decision: Decis
       finalVerifiedStatus: !applies ? undefined : eligibility === "ELIGIBLE" ? "VERIFIED_OK"
         : eligibility === "NOT_ELIGIBLE" ? "NOT_ELIGIBLE"
         : plot.finalVerifiedStatus === "PENDING" ? "INSUFFICIENT_DATA" : undefined,
-      procurementEligibility: eligibility ?? undefined,
+      reviewEligibility: eligibility ?? undefined,
+      procurementEligibility: eligibility ? effectiveEligibility(eligibility, await hasVerifiedTitle(tx, ctx, plot.id)) : undefined,
       updatedAt: closedAt,
     }).where(plotScope).returning();
     const eligibilityChanged = applies && plot.procurementEligibility !== updated.procurementEligibility;

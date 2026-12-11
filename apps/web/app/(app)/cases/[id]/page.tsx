@@ -5,6 +5,8 @@ import { PlotOverviewMap } from "@/components/monitoring/plot-detail-interaction
 import { PlotRisk } from "@/components/monitoring/plot-risk";
 import { PageHeading, SectionHeader, StatusChip } from "@/components/monitoring/ui";
 import { ProvenanceBadge } from "@/components/provenance-badge";
+import { AnomalyActions } from "@/components/review/anomaly-actions";
+import { EvidenceLinks } from "@/components/review/anomaly-evidence";
 import { CaseWorkspace } from "@/components/review/case-workspace";
 import { ReviewTable } from "@/components/review/table";
 import { SyntheticContact } from "@/components/synthetic-contact";
@@ -17,6 +19,7 @@ import { activeSeason } from "@/server/domain/season";
 import { detailedPlot } from "@/server/plots/monitoring";
 import { readCase } from "@/server/review/read";
 import { dateTime, percent, quantity, url } from "@/shared/monitoring";
+import { dateOnly } from "@/shared/dates";
 import { anomalyLabels } from "@/shared/operations";
 import { affectsPlotEligibility, caseModelEvidence, outcomeLabels } from "@/shared/review";
 
@@ -31,6 +34,7 @@ export default async function CasePage({ params, searchParams }: {
   const [item, season] = await Promise.all([readCase(db, actor, id).catch(optionalRecord), activeSeason(db, actor, search.season)]);
   if (!item) notFound();
   const { row, decision, visits, names, imagery } = item;
+  const caseSeason = row.seasonId && row.seasonId !== season?.id ? await activeSeason(db, actor, undefined, row.seasonId) : season;
   const seasonId = row.seasonId ?? season?.id;
   const data = row.plotId ? await detailedPlot(db, actor, row.plotId, seasonId).catch(optionalRecord) : undefined;
   const plot = data?.plot;
@@ -43,16 +47,28 @@ export default async function CasePage({ params, searchParams }: {
   const canWrite = hasRole(actor, operatorRoles);
   const proposer = legacyPending ? row.confirmationProposedBy : awaiting ? decision.createdBy : null;
   const canSendBack = actor.roles.includes("OFFICER") && !!proposer && proposer !== actor.id;
-  const link = (path: string, query: Record<string, string | undefined> = {}) => url(path, { season: season?.code, ...query });
+  const link = (path: string, query: Record<string, string | undefined> = {}) => url(path, { season: caseSeason?.code, ...query });
   const displayModel = decision ? decision.modelStatus : plot?.modelStatus;
   const modelDate = decision ? decision.modelAt : model?.analyzedAt;
   const modelMode = decision ? decision.modelMode : model?.adapterMode;
+  const anomalyActions: { status: string; label: string; confirm?: boolean }[] = [];
+  if (canWrite && !row.assigneeId && !decision && !visits.length) {
+    if (legacyPending && proposer !== actor.id && row.type === "DEFORESTATION_RISK") {
+      anomalyActions.push({ status: "RESOLVED_CONFIRMED", label: "ยืนยันผลการบุกรุก", confirm: true });
+    } else if (!closed && !legacyPending) {
+      if (!item.investigation) anomalyActions.push({ status: "IN_INVESTIGATION", label: "สร้างการตรวจสอบ" });
+      anomalyActions.push({ status: "RESOLVED_FALSE_POSITIVE", label: "ปิดเคสที่ไม่พบความผิดปกติ" });
+      if (row.type === "DEFORESTATION_RISK") anomalyActions.push({ status: "RESOLVED_CONFIRMED", label: "เสนอผลพบการบุกรุก" });
+    } else if (row.status === "RESOLVED_CONFIRMED") {
+      anomalyActions.push({ status: "CLOSED", label: "ปิดเคส" });
+    }
+  }
   const photoLabel = "ดูรูปลงพื้นที่";
 
-  return <div className="work-page">
-    <Link className="work-link" href={link("/review")}>คิวตรวจสอบ</Link>
-    <PageHeading title={<code title={row.code}>{row.code.slice(0, 13)}</code>}>
-      <Link className="work-link" href={link("/reports", { tab: "audit", entityId: row.id })}>ประวัติ Audit ของเคส</Link>
+  return <div className="work-page case-detail-page">
+    <Link className="work-link" href={link("/cases")}>เคสตรวจสอบ</Link>
+    <PageHeading title={<>เคส {plot?.code ?? anomalyLabels[row.type]}</>}>
+      <Link className="work-link" href={link("/reports", { tab: "audit", entityId: row.id })}>ประวัติเคส</Link>
     </PageHeading>
     <div className="status-group">
       <span>{row.reasonCode === "SENTINEL_2_CHANGE" ? "Sentinel-2 พบการเปลี่ยนแปลง" : anomalyLabels[row.type]}</span>
@@ -70,7 +86,7 @@ export default async function CasePage({ params, searchParams }: {
         <section className="work-panel detail-block">
           <SectionHeader title="เหตุที่เปิดเคส" />
           <p>{row.explanationTh}</p>
-          <dl className="review-meta"><div><dt>เปิดเคส</dt><dd><time className="mono">{dateTime(row.detectedAt)}</time></dd></div>
+          <dl className="review-meta"><div><dt>รหัสเคส</dt><dd className="mono ops-id">{row.code}</dd></div><div><dt>เปิดเคส</dt><dd><time className="mono">{dateTime(row.detectedAt)}</time></dd></div>
             <div><dt>ผู้รับผิดชอบ</dt><dd>{row.assigneeId ? names[row.assigneeId] : "ยังไม่มอบหมาย"}</dd></div></dl>
         </section>
         {plot && data ? <>
@@ -91,20 +107,23 @@ export default async function CasePage({ params, searchParams }: {
           </section>
           <section className="detail-column">
             <div className="work-panel detail-block">
-              <SectionHeader title="ธุรกรรมล่าสุด"><Link className="work-link" href={link("/transactions", { plotId: plot.id })}>ดูธุรกรรมแปลง</Link></SectionHeader>
+              <SectionHeader title="ธุรกรรมล่าสุด"><Link className="work-link" href={link("/purchasing", { tab: "transactions", plotId: plot.id })}>ดูธุรกรรมแปลง</Link></SectionHeader>
               <p>อัตราขายต่อเพดาน % <strong className="mono">{data.quota?.salesToCapPct == null ? "ไม่มีข้อมูล" : percent(data.quota.salesToCapPct)}</strong></p>
               {data.quota && <p className="muted">ยอดขายสุทธิ {quantity(data.quota.consumedKg)} kg / เพดาน {quantity(data.quota.capKg)} kg</p>}
             </div>
             <ReviewTable label="ธุรกรรมล่าสุด" columns={["รายการ", "วันที่", "น้ำหนัก (kg)", "สถานะ"]}
               empty="ยังไม่มีธุรกรรมของแปลงในฤดูกาลนี้" rows={data.transactions.items.map((txn) => ({ id: txn.id, cells: [
-                <Link key="txn" className="work-link mono" href={link("/transactions", { txn: txn.id })}>{txn.code}</Link>,
+                <Link key="txn" className="work-link mono" href={link("/purchasing", { tab: "transactions", txn: txn.id })}>{txn.code}</Link>,
                 <time key="at" className="mono">{dateTime(txn.occurredAt)}</time>, quantity(txn.weightKg),
                 <StatusChip key="status" kind="txn" value={txn.effectiveStatus} />,
               ] }))} />
           </section>
         </> : <div className="work-panel"><EmptyState title="เคสนี้ไม่มีแปลงที่เชื่อมโยง" /></div>}
+        <EvidenceLinks row={row} season={caseSeason?.code} />
       </>}
       history={<>
+        <AnomalyActions key={row.updatedAt.toISOString()} id={id} actions={anomalyActions}
+          proposal={legacyPending ? row.confirmationReason : undefined} />
         <section className="work-panel detail-block review-comparison">
           <div>
             <SectionHeader title="ผลโมเดล Forestix" />
@@ -123,14 +142,14 @@ export default async function CasePage({ params, searchParams }: {
               {decision.confirmedBy && <p>ผู้ยืนยัน {names[decision.confirmedBy]}</p>}
               {decision.closedAt && <p>ปิดเคส <time className="mono">{dateTime(decision.closedAt)}</time></p>}
               {decision.label && <p>ผลเทียบโมเดล <code>{decision.label}</code></p>}
-            </> : <p className="muted">ยังไม่มีผลตัดสินในคิวตรวจสอบ</p>}
+            </> : <p className="muted">ยังไม่มีผลตัดสิน</p>}
           </div>
         </section>
         <section className="work-panel detail-block">
           <SectionHeader title="ประวัติลงพื้นที่" />
           {visits.length ? <ol className="timeline">{visits.map((visit) => <li key={visit.id}>
             <strong>{outcomeLabels[visit.outcome]}</strong>
-            <div><time className="mono">{visit.visitedOn}</time> · {names[visit.createdBy ?? ""]}</div>
+            <div><time dateTime={visit.visitedOn} className="mono">{dateOnly(visit.visitedOn)}</time> · {names[visit.createdBy ?? ""]}</div>
             <p className="review-notes">{visit.notes}</p>
             {visit.photoType && <a className="work-link" href={"/api/review/photos/" + visit.id}>{photoLabel}</a>}
           </li>)}</ol> : <p className="muted">ยังไม่มีบันทึกลงพื้นที่</p>}

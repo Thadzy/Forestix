@@ -66,6 +66,7 @@ export function ImportWizard({ kind, onClose, onCommit }: { kind: Kind; onClose:
   }
 
   const summary = result ?? preview;
+  const partial = !!(result?.chunkFailures?.length || result?.finalizationFailed);
   const close = result ? onCommit : onClose;
   const heading = forestix ? "นำเข้าผล Forestix" : geo ? "นำเข้า GeoJSON" : "นำเข้า CSV";
   return <OpsDialog open onClose={busy ? () => undefined : close} title={heading}>
@@ -95,6 +96,12 @@ export function ImportWizard({ kind, onClose, onCommit }: { kind: Kind; onClose:
       <Notice>{result ? `นำเข้าแล้ว ${quantity(result.inserted, 0)} รายการ` : `ใช้ได้ ${quantity(summary.valid, 0)} จาก ${quantity(summary.total, 0)} รายการ`}
         {summary.invalid > 0 && ` · ผิดพลาด ${summary.invalid}`}{!!summary.skipped && ` · ข้าม ${summary.skipped}`}
         {!!summary.warned && ` · มีคำเตือน ${summary.warned}`}</Notice>
+      {result?.rowsDone !== undefined && <p>ประมวลผลแล้ว {quantity(result.rowsDone, 0)} จาก {quantity(result.total, 0)} แถว</p>}
+      {partial && <Notice warning>
+        {result?.chunkFailures?.map(({ firstRow, lastRow }) => `บันทึกชุดแถว ${firstRow}–${lastRow} ไม่สำเร็จ `)}
+        {result?.finalizationFailed && "สรุปผลการนำเข้าไม่สำเร็จ "}
+        ลองนำเข้าไฟล์เดิมอีกครั้ง ระบบจะข้ามรายการที่บันทึกแล้ว
+      </Notice>}
       {step === 2 && <OpsTable label="ตัวอย่าง 50 รายการแรก" rows={preview?.preview ?? []} columns={[
         { key: "row", label: "แถว", cell: (r) => r.row },
         { key: "label", label: "ข้อมูล", priority: true, cell: (r) => [r.code, r.label ?? (r.district && districtLabel(r.district, r.warning === outsideNanWarning))].filter(Boolean).join(" · ") || "—" },
@@ -115,6 +122,7 @@ export function ImportWizard({ kind, onClose, onCommit }: { kind: Kind; onClose:
       {step === 1 && <Button onClick={() => setStep(2)}>ดูตัวอย่าง</Button>}
       {step === 2 && <Button disabled={!preview?.valid} onClick={() => setStep(3)}>ตรวจรายการก่อนนำเข้า</Button>}
       {step === 3 && !result && <Button disabled={busy || !!preview?.warned && !ack} onClick={() => void submit("commit")}>{busy ? "กำลังนำเข้า…" : "ยืนยันนำเข้า"}</Button>}
+      {partial && <Button disabled={busy} onClick={() => void submit("commit")}>{busy ? "กำลังนำเข้า…" : "ลองไฟล์เดิมอีกครั้ง"}</Button>}
       {result && <Button onClick={close}>เสร็จสิ้น</Button>}
     </div>
   </OpsDialog>;

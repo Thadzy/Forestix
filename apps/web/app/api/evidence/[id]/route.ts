@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
-import { accessiblePlot, orgScope, requireUser } from "@/server/auth/access";
+import { accessiblePlot, orgScope, requireStaff } from "@/server/auth/access";
 import { requestUser } from "@/server/auth/request";
 import { database } from "@/server/db/client";
 import { evidenceFiles } from "@/server/db/schema";
@@ -8,7 +8,7 @@ import { apiError, RequestError } from "@/server/http";
 
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const user = requireUser(await requestUser());
+    const user = requireStaff(await requestUser());
     const id = z.uuid().parse((await params).id);
     const db = database();
     const [evidence] = await db.select().from(evidenceFiles)

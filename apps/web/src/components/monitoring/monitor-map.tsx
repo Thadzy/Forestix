@@ -6,11 +6,13 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Map as LibreMap } from "maplibre-gl";
 import type { PlotGeometry } from "@/shared/domain";
+import { dateOnly } from "@/shared/dates";
 import { districtLabel, outsideNanWarning, provenanceLabels, type ColorMode, type MapOverlap, type MapPlot, statusFor, statuses, statusValue, quantity, percent, url } from "@/shared/monitoring";
 import type { plotPanel } from "@/server/plots/monitoring";
 import { plotGeometry } from "@/server/geo/geometry";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/empty-state";
+import { UploadLandDocumentDialog } from "@/components/land-documents/upload-dialog";
 import { api, json, message } from "./api";
 import { BusyButton, ErrorState, Toast, type Notice } from "./feedback";
 import { ColorPicker, Legend, MapCanvas } from "./map-shared";
@@ -138,17 +140,24 @@ export function MonitorMap({ plots, intersections, farmers, seasons, seasonId, s
   useEffect(() => () => { session.current?.draw.stop(); session.current = null; }, []);
 
   const zoomTo = useCallback((geometry: PlotGeometry) => {
-    if (map.current) fitGeometry(map.current, [geometry]);
+    const instance = map.current;
+    if (!instance) return;
+    instance.resize();
+    fitGeometry(instance, [geometry]);
   }, []);
   function select(id: string | null, zoom = false) {
     if (tool || busy) return;
+    const compact = window.matchMedia("(max-width: 1023px)").matches;
     setPanelError(false);
     if (id !== selection) { setPanel(undefined); setWarnings([]); }
-    if (id) setPanelShown(true);
+    if (id) {
+      setPanelShown(true);
+      if (compact) setLayers(false);
+    }
     setSelection(id);
     const plot = plots.find((row) => row.id === id);
     mapUrl({ plot: plot?.code ?? id });
-    if (zoom && plot) zoomTo(plot.geometry);
+    if (plot && (zoom || compact)) requestAnimationFrame(() => zoomTo(plot.geometry));
   }
   function exitTool() {
     session.current?.draw.stop();
@@ -186,7 +195,7 @@ export function MonitorMap({ plots, intersections, farmers, seasons, seasonId, s
       setRing(session.current.rings?.[0]?.id);
       setTool(kind);
       setLayers(false);
-      if (kind === "edit") setPanelShown(false);
+      setPanelShown(false);
     } catch { setNotice({ text: "เปิดเครื่องมือวาดขอบแปลงไม่ได้", error: true }); }
     finally { setBusy(false); }
   }
@@ -223,8 +232,20 @@ export function MonitorMap({ plots, intersections, farmers, seasons, seasonId, s
   }, [tool, busy, selection, visible]);
 
   const closeDraft = () => { setDraft(undefined); setPreview([]); };
+  const plotTools = canEdit && <>
+    <BusyButton disabled={!mapReady || !!tool} busy={busy && !tool} onClick={() => void start("draw")}><Plus />วาดแปลง</BusyButton>
+    <UploadLandDocumentDialog plots={plots} selectedId={selected?.id} disabled={!!tool || busy}
+      onUploaded={() => setNotice({ text: "ส่งหลักฐานแล้ว" })} />
+  </>;
   return <div className="monitor-layout" data-layers={layers === undefined ? "auto" : String(layers)} data-panel={selection && panelShown ? "open" : "closed"}>
-    <h1 className="sr-only">แผนที่ติดตาม</h1>
+    <div className="map-touch-toolbar" role="group" aria-label="เครื่องมือแผนที่">
+      <Button size="icon" variant="outline" title="ชั้นข้อมูลและตัวกรอง" aria-label="ชั้นข้อมูลและตัวกรอง"
+        aria-controls="map-layers" aria-expanded={layers === true} disabled={!!tool} onClick={() => {
+          setLayers(layers !== true);
+          setPanelShown(false);
+        }}><Layers3 /></Button>
+      {plotTools}
+    </div>
     <div className="monitor-map">
       <MapCanvas plots={showPlots ? visible : []} overlaps={overlaps} preview={preview} mode={color} satellite={satellite}
         selected={selection} initial={initialView} focus={selected?.geometry} navigation editing={tool === "edit" || tool === "draw"}
@@ -241,18 +262,18 @@ export function MonitorMap({ plots, intersections, farmers, seasons, seasonId, s
         <Button size="icon" variant="outline" title="วัดระยะ" aria-label="วัดระยะ" aria-pressed={tool === "measure"} disabled={!mapReady || tool === "edit" || tool === "draw"}
           onClick={() => { if (tool === "measure") exitTool(); else setTool("measure"); }}><Ruler /></Button>
       </div>
-      <div className="map-mobile-tools">
-        <Button size="icon" variant="outline" title="ชั้นข้อมูลและตัวกรอง" aria-label="ชั้นข้อมูลและตัวกรอง" onClick={() => {
-          const desktop = window.matchMedia("(min-width: 768px)").matches;
-          setLayers(!(layers ?? desktop));
-          setPanelShown(false);
-        }}><Layers3 /></Button>
-        {selection && !panelShown && !tool && <Button variant="outline" onClick={() => setPanelShown(true)}><MapPin />แปลงที่เลือก</Button>}
+      <div className="map-panel-toggles">
+        {layers === false && <Button className="map-desktop-layers" size="icon" variant="outline" title="ชั้นข้อมูลและตัวกรอง"
+          aria-label="ชั้นข้อมูลและตัวกรอง" aria-controls="map-layers" onClick={() => setLayers(true)}><Layers3 /></Button>}
+        {selection && !panelShown && !tool && <Button variant="outline" onClick={() => {
+          if (window.matchMedia("(max-width: 1023px)").matches) setLayers(false);
+          setPanelShown(true);
+        }}><MapPin />แปลงที่เลือก</Button>}
       </div>
       {!visible.length && !tool && <div className="map-empty-note">ไม่พบแปลงตามตัวกรอง</div>}
       <Legend mode={color} />
       {tool && <div className="map-tool-bar">
-        {tool === "draw" && <span>คลิกวางจุด แล้วคลิกจุดแรกหรือกด Enter เพื่อปิดขอบ</span>}
+        {tool === "draw" && <span>แตะแผนที่เพื่อวางจุด แล้วแตะจุดแรกหรือกด Enter เพื่อปิดขอบ</span>}
         {tool === "edit" && <><span>ลากจุดเพื่อแก้ขอบแปลง</span>
           {session.current?.rings && session.current.rings.length > 1 && <select className="field" aria-label="วงขอบแปลง" value={ring}
             onChange={(event) => { session.current?.draw.selectFeature(event.target.value); setRing(event.target.value); }}>
@@ -267,7 +288,7 @@ export function MonitorMap({ plots, intersections, farmers, seasons, seasonId, s
       </div>}
     </div>
 
-    <aside className="layers-panel" aria-label="ชั้นข้อมูลและตัวกรองแผนที่">
+    <aside id="map-layers" className="layers-panel" aria-label="ชั้นข้อมูลและตัวกรองแผนที่">
       <div className="map-panel-title"><h2>ชั้นข้อมูล</h2><button className="icon-button" aria-label="ปิดชั้นข้อมูล" title="ปิดชั้นข้อมูล" onClick={() => setLayers(false)}><X /></button></div>
       <div className="map-panel-content">
         <div className="map-search">
@@ -280,7 +301,7 @@ export function MonitorMap({ plots, intersections, farmers, seasons, seasonId, s
             }} /></div>
           {query.trim() && searchOpen && <div className="map-search-results">
             {matches.length ? matches.map((item) => <button key={item.id} onClick={() => {
-              select(item.id, true); setSearchOpen(false); if (window.innerWidth < 768) setLayers(false);
+              select(item.id, true); setSearchOpen(false);
             }}><code>{item.code}</code><small>{item.farmer?.name}</small></button>) : <p className="muted">ไม่พบแปลงหรือเกษตรกร</p>}
           </div>}
         </div>
@@ -308,7 +329,7 @@ export function MonitorMap({ plots, intersections, farmers, seasons, seasonId, s
           {(status || district || origin) && <Button variant="ghost" onClick={() => { setStatus(""); setDistrict(""); setOrigin(""); }}>ล้างตัวกรอง</Button>}
         </div>
         {canEdit && <div className="map-edit-actions">
-          <BusyButton disabled={!mapReady || !!tool} busy={busy && !tool} onClick={() => void start("draw")}><Plus />วาดแปลง</BusyButton>
+          <div className="map-desktop-plot-tools">{plotTools}</div>
           <Button variant="outline" disabled={!mapReady || !!tool || busy} onClick={() => setUpload(true)}><FileUp />อัปโหลด GeoJSON</Button>
         </div>}
       </div>
@@ -316,28 +337,29 @@ export function MonitorMap({ plots, intersections, farmers, seasons, seasonId, s
 
     {selection && panelShown && <aside className="map-plot-panel" aria-label="ข้อมูลแปลงที่เลือก">
       <div className="map-panel-title"><h2 className="mono">{selected?.code ?? panel?.plot.code ?? "ข้อมูลแปลง"}</h2>
+        {panel && <Button className="map-panel-detail-link" asChild variant="outline"><Link href={url("/plots/" + panel.plot.id, { season: seasonCode })}>เปิดหน้าแปลง</Link></Button>}
         <button className="icon-button" aria-label="ปิดข้อมูลแปลง" title="ปิดข้อมูลแปลง" disabled={busy || !!tool} onClick={() => select(null)}><X /></button></div>
       <div className="map-panel-content">
         {panelError ? <ErrorState id="PLOT-PANEL" retry={() => { setPanelError(false); refresh(); }}>โหลดข้อมูลแปลงไม่ได้</ErrorState>
           : !panel ? <div className="work-skeleton map-panel-skeleton" aria-label="กำลังโหลดข้อมูลแปลง" />
           : <>
             <div className="status-group">
-              <StatusChip kind="model" value={panel.plot.modelStatus} prefix="Model" />
-              <StatusChip kind="final" value={panel.plot.finalVerifiedStatus} prefix="Final" />
-              <StatusChip kind="eligibility" value={panel.plot.procurementEligibility} prefix="สิทธิ์" />
-              <StatusChip kind="risk" value={panel.plot.risk?.level} prefix="Risk" />
+              <StatusChip kind="model" value={panel.plot.modelStatus} prefix="ผลโมเดล" />
+              <StatusChip kind="final" value={panel.plot.finalVerifiedStatus} prefix="ผลตรวจแปลง" />
+              <StatusChip kind="eligibility" value={panel.plot.procurementEligibility} prefix="สิทธิ์รับซื้อ" />
+              <StatusChip kind="risk" value={panel.plot.risk?.level} />
             </div>
             {panel.outsideNan && <p className="work-warning">{outsideNanWarning}</p>}
             <OverlapWarnings overlaps={warnings.length ? warnings : panel.overlaps} />
             <KeyValues rows={[["พื้นที่", quantity(panel.plot.areaRai) + " ไร่"], ["อำเภอ", districtLabel(panel.plot.district, panel.outsideNan)], ["เกษตรกร", panel.plot.farmer?.name],
               ["เบอร์ติดต่อ", panel.syntheticPhone && <SyntheticContact phone={panel.syntheticPhone} />]]} />
-            <section><h3>Risk</h3><PlotRisk assessment={panel.assessment} modelStatus={panel.plot.modelStatus} /></section>
+            <section><h3>ความเสี่ยง</h3><PlotRisk assessment={panel.assessment} modelStatus={panel.plot.modelStatus} /></section>
             <section><h3>ผลโมเดล Forestix</h3>
               {panel.modelReference && <KeyValues rows={[["Forestix ref", <code key="ref">{panel.modelReference}</code>]]} />}
               {panel.plot.stale && <p className="work-warning">ผลวิเคราะห์อาจไม่ตรง · ขอบแปลงถูกแก้หลังวิเคราะห์</p>}
               {panel.models[0]?.modelStatus ? <KeyValues rows={[
                 ["ผลจำแนก", panel.models[0].modAClass], ["ความมั่นใจ", percent(panel.models[0].modAConf == null ? null : panel.models[0].modAConf * 100)],
-                ["วันที่พบการเปลี่ยนแปลง", panel.models[0].breakDate], ["เซนเซอร์", panel.models[0].triggerSensor],
+                ["วันที่พบการเปลี่ยนแปลง", dateOnly(panel.models[0].breakDate)], ["เซนเซอร์", panel.models[0].triggerSensor],
                 ["สัญญาณต่อเนื่อง", panel.models[0].persistencePassed == null ? null : panel.models[0].persistencePassed ? "ผ่าน" : "ไม่ผ่าน"],
               ]} /> : <small>ยังไม่มีผลวิเคราะห์ · ข้อมูลไม่พอ</small>}
             </section>
@@ -349,7 +371,6 @@ export function MonitorMap({ plots, intersections, farmers, seasons, seasonId, s
               <img src={"/api/evidence/" + panel.models[0].evidenceId} alt="กราฟหลักฐาน Forestix" /><span>เปิดหลักฐาน Forestix</span>
             </Link>}
             <div className="work-actions">
-              <Button asChild variant="outline"><Link href={url("/plots/" + panel.plot.id, { season: seasonCode })}>เปิดหน้าแปลง</Link></Button>
               <Button variant="outline" disabled={!selected} onClick={() => { if (selected) zoomTo(selected.geometry); }}>ซูมแปลง</Button>
               {canEdit && hasFarmer && selected && <Button variant="outline" disabled={!mapReady || busy || !!tool} onClick={() => void start("edit")}><Pencil />แก้ขอบแปลง</Button>}
               <AnalysisAction key={panel.plot.id} id={panel.plot.id} enabled={canAnalyze} initialJob={panel.job} cutoffDate={panel.cutoffDate}

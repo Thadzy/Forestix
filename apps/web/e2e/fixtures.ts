@@ -14,9 +14,10 @@ export async function signIn(page: Page, account: Account) {
   // Set the uncontrolled password field without placing its value in Playwright action logs.
   await page.getByLabel("รหัสผ่าน").evaluate((field: HTMLInputElement, value) => { field.value = value; }, password);
   await page.getByLabel("อีเมล").fill(demoEmail(account));
-  await page.getByRole("button", { name: "เข้าสู่ระบบ", exact: true }).click();
-  await expect(page).toHaveURL(baseURL + "/");
   const identity = demoAccounts.find((item) => item.account === account)!;
+  await page.getByRole("button", { name: "เข้าสู่ระบบ", exact: true }).click();
+  // The first redirect can wait for Next to compile the destination in dev mode.
+  await page.waitForURL(baseURL + (identity.role === "FARMER" ? "/farm" : "/"), { timeout: 60_000 });
   const menu = page.getByLabel("บัญชีผู้ใช้");
   await expect(menu.getByText(roleLabels[identity.role], { exact: true })).toBeVisible();
   await expect(menu.getByText(identity.name, { exact: true })).toBeVisible();
@@ -76,11 +77,11 @@ export async function openPage(page: Page, path: string, status = 200) {
   await expect(page).toHaveURL(new URL(path, baseURL).href);
 }
 
-export async function editableCases(page: Page, path = "/review") {
+export async function editableCases(page: Page, path = "/cases") {
   await openPage(page, path);
   return page.getByRole("table", { name: "รายการเคส" }).getByRole("row").filter({
     has: page.getByRole("cell", { name: /^(เปิดใหม่|คัดกรองแล้ว|กำลังตรวจสอบ)$/ }),
-  }).getByRole("link", { name: /^CASE-/ });
+  }).locator('a[href^="/cases/"]');
 }
 
 export { expect };

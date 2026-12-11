@@ -1,7 +1,6 @@
 import Papa from "papaparse";
 import { NextResponse } from "next/server";
-import { roleCodes } from "@/shared/domain";
-import { requireRole } from "@/server/auth/access";
+import { requireStaff } from "@/server/auth/access";
 import { requestUser } from "@/server/auth/request";
 import { database } from "@/server/db/client";
 import { apiError } from "@/server/http";
@@ -10,7 +9,7 @@ import { listTransactions } from "@/server/transactions/service";
 
 export async function GET(request: Request) {
   try {
-    const actor = requireRole(await requestUser(), roleCodes);
+    const actor = requireStaff(await requestUser());
     const query = Object.fromEntries(new URL(request.url).searchParams);
     delete query.id;
     const rows = await allRows((limit, offset) => listTransactions(database(), actor, { ...query, limit, offset }));

@@ -1,4 +1,13 @@
-const localURL = "http://127.0.0.1:3100";
+export const localPort = Number(process.env.E2E_PORT?.trim() || "3100");
+if (!Number.isInteger(localPort) || localPort < 1 || localPort > 65535) {
+  throw new Error("E2E_PORT must be an integer from 1 to 65535");
+}
+const localURL = `http://127.0.0.1:${localPort}`;
+export const freshDataDir = process.env.E2E_DATA_DIR?.trim();
+if (freshDataDir && !/^\.data\/e2e-[a-z0-9-]+$/i.test(freshDataDir)) {
+  throw new Error("E2E_DATA_DIR must name a fresh .data/e2e-* directory in this worktree");
+}
+export const localDataDir = freshDataDir ?? (localPort === 3100 ? ".data/e2e" : `.data/e2e-${localPort}`);
 const override = process.env.E2E_BASE_URL?.trim();
 const target = new URL(override || localURL);
 

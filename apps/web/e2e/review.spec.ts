@@ -18,16 +18,16 @@ test.describe("local review", () => {
     const inReview = items.filter((plot) => plot.investigationStatus === "IN_REVIEW");
     expect(inReview).toHaveLength(1);
     const plotId = inReview[0].id;
-    const links = await editableCases(page, `/review?plotId=${plotId}`);
+    const links = await editableCases(page, `/cases?plotId=${plotId}`);
     await expect(links.nth(1)).toBeVisible();
-    const landRows = page.getByRole("row").filter({ has: page.getByRole("cell", { name: /^(เสี่ยงสูญเสียป่า|ผลโมเดลรอตรวจ)$/ }) });
-    const landLink = links.and(landRows.getByRole("link", { name: /^CASE-/ })).first();
+    const landRows = page.getByRole("row").filter({ has: page.getByRole("cell", { name: /^(เสี่ยงสูญเสียป่า|ผลโมเดลรอตรวจ)/ }) });
+    const landLink = links.and(landRows.locator('a[href^="/cases/"]')).first();
     const path = (await landLink.getAttribute("href"))!;
     const siblingPath = (await links.evaluateAll((items) => items.map((item) => item.getAttribute("href"))))
       .find((href) => href && href !== path)!;
     const sibling = new URL(siblingPath, baseURL).pathname.split("/").at(-1)!;
     const caseCode = (await landLink.getAttribute("title"))!;
-    const endpoint = "/api" + new URL(path, baseURL).pathname;
+    const endpoint = "/api/review/" + new URL(path, baseURL).pathname.split("/").at(-1);
     await openPage(page, path);
 
     await test.step("officer1 claims the case", async () => {
@@ -36,6 +36,15 @@ test.describe("local review", () => {
       await claim.click();
       expect((await response).status()).toBe(200);
       await expect(claim).toBeHidden();
+    });
+
+    await test.step("officer1 assigns the case to officer2", async () => {
+      const assignee = page.getByLabel("ผู้รับผิดชอบ", { exact: true });
+      await assignee.selectOption({ label: "เจ้าหน้าที่ตรวจสอบ 2" });
+      const response = writeResponse(page, endpoint, "PATCH");
+      await page.getByRole("button", { name: "มอบหมาย", exact: true }).click();
+      expect((await response).status()).toBe(200);
+      await expect(page.locator(".review-meta").getByText("เจ้าหน้าที่ตรวจสอบ 2", { exact: true })).toBeVisible();
     });
 
     const photoPath = await test.step("officer1 records a visit and attaches a generated PNG", async () => {
@@ -169,4 +178,34 @@ test.describe("local review", () => {
     await expect(decision.getByRole("alert")).toContainText("กรอกเหตุผลก่อนส่ง");
     expect(writes).toEqual([]);
   });
+
+  test("a legacy anomaly proposal can be confirmed from the same case page", async ({ page, useAccount }) => {
+    await useAccount("officer1");
+    const response = await page.request.get("/api/anomalies?type=DEFORESTATION_RISK&status=NEW&limit=50");
+    expect(response.status()).toBe(200);
+    const { items } = await response.json() as { items: { id: string; assigneeId: string | null; confirmationProposedBy: string | null }[] };
+    const id = items.find((row) => !row.assigneeId && !row.confirmationProposedBy)?.id;
+    expect(id).toBeTruthy();
+    const path = "/cases/" + id;
+    await openPage(page, path);
+    await page.getByRole("button", { name: "เสนอผลพบการบุกรุก", exact: true }).click();
+    const proposal = page.getByRole("dialog", { name: "เสนอผลพบการบุกรุก" });
+    await proposal.getByLabel("เหตุผล").fill("ตรวจแนวเขตสาธิต");
+    const proposed = writeResponse(page, "/api/anomalies/" + id, "PATCH");
+    await proposal.getByRole("button", { name: "ยืนยัน", exact: true }).click();
+    expect((await proposed).status()).toBe(200);
+    await expect(page.getByRole("heading", { name: "เหตุผลที่เสนอให้ยืนยัน" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "ยืนยันผลการบุกรุก" })).toBeHidden();
+
+    await useAccount("officer2");
+    await openPage(page, path);
+    await page.getByRole("button", { name: "ยืนยันผลการบุกรุก", exact: true }).click();
+    const confirmation = page.getByRole("dialog", { name: "ยืนยันผลการบุกรุก" });
+    await confirmation.getByLabel("เหตุผล").fill("ตรวจหลักฐานสาธิตแล้ว");
+    const confirmed = writeResponse(page, "/api/anomalies/" + id, "PATCH");
+    await confirmation.getByRole("button", { name: "ยืนยัน", exact: true }).click();
+    expect((await confirmed).status()).toBe(200);
+    await expect(page.getByText("ยืนยันความผิดปกติ", { exact: true })).toBeVisible();
+  });
+
 });

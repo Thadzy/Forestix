@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Copy, Download, FileUp, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api, json, message } from "@/components/monitoring/api";
-import { KeyValues, PageHeading, StatusChip } from "@/components/monitoring/ui";
+import { KeyValues, StatusChip } from "@/components/monitoring/ui";
 import { ProvenanceBadge } from "@/components/provenance-badge";
 import { dateTime, quantity, statuses, url } from "@/shared/monitoring";
 import { optionsOf, txnTypes } from "@/shared/operations";
@@ -23,7 +23,6 @@ const actionLabels: Record<Action, string> = {
   CANCELLATION: "ยกเลิกธุรกรรม", RETURN: "คืนสินค้า", ADJUSTMENT: "ปรับยอด", DISTINCT: "ยืนยันว่าไม่ซ้ำ",
   DUPLICATE: "ทำเครื่องหมายซ้ำ", APPROVE: "อนุมัติปรับยอด",
 };
-const codeLabel = (code: string) => /^TXN-[a-f0-9-]{36}$/i.test(code) ? code.slice(0, 12) : code;
 
 function TransactionDrawer({ row, season, canReview, canApprove, onClose, onChanged }: {
   row: Row; season?: string; canReview: boolean; canApprove: boolean; onClose: () => void; onChanged: () => void;
@@ -32,7 +31,7 @@ function TransactionDrawer({ row, season, canReview, canApprove, onClose, onChan
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
-  const txnLink = (id: string) => url("/transactions", { season, txn: id });
+  const txnLink = (id: string) => url("/purchasing", { tab: "transactions", season, txn: id });
   const plotLink = (id: string) => url("/plots/" + id, { season });
   const corrections = ["CANCELLATION", "RETURN", "ADJUSTMENT"] as const;
   return <OpsDialog open drawer onClose={busy ? () => undefined : onClose} title={<span className="mono">{row.code}</span>}>
@@ -43,8 +42,8 @@ function TransactionDrawer({ row, season, canReview, canApprove, onClose, onChan
         ["ผู้ขาย / ผู้ส่ง", row.farmer?.name ?? (row.type === "TRANSFER" ? row.supplier?.name : row.counterparty?.name)],
         ["ผู้รับ", row.type === "TRANSFER" ? row.counterparty?.name : row.supplier?.name],
         ["แปลงต้นทาง", row.plot && <a className="work-link mono" href={plotLink(row.plot.id)}>{row.plot.code}</a>],
-        ["ล็อต", row.lot && <a className="work-link mono" href={url("/trace", { lot: row.lot.id, season })}>{row.lot.code}</a>],
-        ["น้ำหนัก", quantity(row.weightKg) + " kg"], ["ความชื้น", row.moisturePct === null ? "—" : quantity(row.moisturePct) + "%"],
+        ["ล็อต", row.lot && <a className="work-link mono" href={url("/purchasing", { tab: "trace", lot: row.lot.id, season })}>{row.lot.code}</a>],
+        ["น้ำหนัก", quantity(row.weightKg) + " kg"], ["ความชื้น", row.moisturePct === null ? "–" : quantity(row.moisturePct) + "%"],
         ["Ext. Ref", row.externalRef], ["เลขที่เอกสาร", row.documentNumber], ["เหตุผล", row.reason],
         ["รายการต้นฉบับ", row.original && <a className="work-link mono" href={txnLink(row.original.id)}>{row.original.code ?? row.original.id}</a>],
       ]} />
@@ -118,47 +117,48 @@ export function Transactions({ result, selected, filters, season, options, canWr
   const [dialog, setDialog] = useState<"create" | "import">();
   const actionReady = useActionReady();
   const router = useRouter();
-  const link = (patch: Filters = {}) => url("/transactions", { ...filters, season, ...patch });
+  const link = (patch: Filters = {}) => url("/purchasing", { tab: "transactions", ...filters, season, ...patch });
   const reset = () => link({ txn: undefined });
   const sort = (ascending: string, descending: string) => ({
     sort: link({ sort: filters.sort === ascending ? descending : ascending, offset: undefined }),
     sorted: filters.sort === ascending ? "ascending" as const : filters.sort === descending ? "descending" as const : undefined,
   });
   return <>
-    <PageHeading title="ธุรกรรม">
+    <div className="work-actions">
       {canWrite && <>
         <Button disabled={!actionReady} onClick={() => setDialog("create")}><Plus />สร้างธุรกรรม</Button>
         <Button variant="outline" disabled={!actionReady} onClick={() => setDialog("import")}><FileUp />นำเข้า CSV</Button>
       </>}
       <Button asChild variant="outline"><a href={url("/api/transactions/export", { ...filters,
-        txn: undefined, offset: undefined, seasonId: options.seasons.find((r) => r.code === season)?.id })}><Download />Export CSV</a></Button>
-    </PageHeading>
-    <form action="/transactions" className="ops-filter">
+        txn: undefined, offset: undefined, seasonId: options.seasons.find((r) => r.code === season)?.id })}><Download />ส่งออก CSV</a></Button>
+    </div>
+    <form action="/purchasing" className="ops-filter txn-filters" key={JSON.stringify([season, filters])}>
+      <input type="hidden" name="tab" value="transactions" />
+      {season && <input type="hidden" name="season" value={season} />}
       {["plotId", "lotId", "sort"].map((key) => filters[key] && <input key={key} type="hidden" name={key} value={filters[key]} />)}
-      <label className="ops-field ops-search">ค้นหาธุรกรรม<input className="field" name="q" defaultValue={filters.q} maxLength={150} placeholder="Txn ID, Ext. Ref, ผู้ค้า หรือแปลง" /></label>
+      <label className="ops-field ops-search">ค้นหารายการ<input className="field" name="q" defaultValue={filters.q} maxLength={150} placeholder="รหัส ผู้ค้า หรือแปลง" /></label>
       <SelectField label="ประเภท" name="type" choices={optionsOf(txnTypes)} blank="ทุกประเภท" defaultValue={filters.type ?? ""} />
       <SelectField label="สถานะ" name="status" choices={Object.entries(statuses.txn).map(([value, [label]]) => ({ value, label }))} blank="ทุกสถานะ" defaultValue={filters.status ?? ""} />
       <SelectField label="ผู้ค้า" name="supplierId" choices={options.suppliers.filter((r) => r.visible).map(({ id, name }) => ({ value: id, label: name }))} blank="ทุกผู้ค้า" defaultValue={filters.supplierId ?? ""} />
-      <SelectField label="ฤดูกาล" name="season" choices={options.seasons.map((r) => ({ value: r.code, label: r.name }))} defaultValue={season} />
       <label className="ops-field">จากวันที่<input className="field" type="date" name="from" defaultValue={filters.from} /></label>
       <label className="ops-field">ถึงวันที่<input className="field" type="date" name="to" defaultValue={filters.to} /></label>
       <SelectField label="รายการซ้ำ" name="duplicate" choices={[{ value: "true", label: "อาจซ้ำ" }, { value: "false", label: "ไม่มีสัญญาณซ้ำ" }]} blank="ทั้งหมด" defaultValue={filters.duplicate ?? ""} />
-      <Button type="submit" variant="outline">ใช้ตัวกรอง</Button>
-      <a className="work-link" href={url("/transactions", { season })}>ล้างตัวกรอง</a>
+      <Button type="submit" variant="outline">กรอง</Button>
+      <a className="work-link" href={url("/purchasing", { tab: "transactions", season })}>ล้างตัวกรอง</a>
     </form>
     {missing && <Notice warning>ไม่พบธุรกรรมที่เลือก</Notice>}
-    <OpsTable label="รายการธุรกรรม" manageColumns rows={result.items} empty="ไม่พบธุรกรรมตามตัวกรอง"
+    <OpsTable label="รายการธุรกรรม" manageColumns initialVisibility={{ ref: false, moisture: false }} rows={result.items} empty="ไม่พบธุรกรรมตามตัวกรอง"
       rowHref={(r) => link({ txn: r.id })} columns={[
-      { key: "id", label: "Txn ID", ...sort("code", "codeDesc"), cell: (r) => <a title={r.code} className="work-link mono" href={link({ txn: r.id })}>{codeLabel(r.code)}</a> },
-      { key: "when", label: "วันที่", ...sort("dateAsc", "date"), cell: (r) => <span className="mono">{dateTime(r.occurredAt)}</span> },
+      { key: "id", label: "รหัสรายการ", ...sort("code", "codeDesc"), cell: (r) => <a title={r.code} className="work-link mono" href={link({ txn: r.id })}>{r.code}</a> },
+      { key: "when", label: "วันที่", priority: true, ...sort("dateAsc", "date"), cell: (r) => <span className="mono">{dateTime(r.occurredAt)}</span> },
       { key: "type", label: "ประเภท", priority: true, cell: (r) => txnTypes[r.type] },
-      { key: "party", label: "ผู้ขาย / ผู้รับ", cell: (r) => r.type === "TRANSFER" ? [r.supplier?.name, r.counterparty?.name].filter(Boolean).join(" → ")
-        : [r.farmer?.name ?? r.counterparty?.name, r.supplier?.name].filter(Boolean).join(" → ") || "—" },
-      { key: "plot", label: "แปลงต้นทาง", cell: (r) => r.plot ? <a className="work-link mono" href={url("/plots/" + r.plot.id, { season })}>{r.plot.code}</a> : "—" },
-      { key: "lot", label: "ล็อต", cell: (r) => r.lot ? <a className="work-link mono" title={r.lot.code} href={url("/trace", { lot: r.lot.id, season })}>{r.lot.code.length > 18 ? r.lot.code.slice(0, 13) + "…" : r.lot.code}</a> : "—" },
+      { key: "party", label: "ผู้ขาย / ผู้รับ", cell: (r) => r.type === "TRANSFER" ? [r.supplier?.name, r.counterparty?.name].filter(Boolean).join(" / ")
+        : [r.farmer?.name ?? r.counterparty?.name, r.supplier?.name].filter(Boolean).join(" / ") || "–" },
+      { key: "plot", label: "แปลงต้นทาง", cell: (r) => r.plot ? <a className="work-link mono" href={url("/plots/" + r.plot.id, { season })}>{r.plot.code}</a> : "–" },
+      { key: "lot", label: "ล็อต", cell: (r) => r.lot ? <a className="work-link mono" title={r.lot.code} href={url("/purchasing", { tab: "trace", lot: r.lot.id, season })}>{r.lot.code}</a> : "–" },
       { key: "weight", label: "น้ำหนัก (kg)", priority: true, numeric: true, ...sort("weightAsc", "weight"), cell: (r) => quantity(r.weightKg) },
       { key: "moisture", label: "ความชื้น %", numeric: true, cell: (r) => quantity(r.moisturePct) },
-      { key: "ref", label: "Ext. Ref", cell: (r) => <span className="mono">{r.externalRef ?? "—"}</span> },
+      { key: "ref", label: "รหัสอ้างอิง", cell: (r) => <span className="mono">{r.externalRef ?? "–"}</span> },
       { key: "status", label: "สถานะ", priority: true, cell: (r) => <div className="status-group"><StatusChip kind="txn" value={r.effectiveStatus} />
         {r.duplicate && r.effectiveStatus === "ACTIVE" && <StatusChip kind="txn" value="SUSPECTED_DUPLICATE" />}</div> },
     ]} />

@@ -7,7 +7,7 @@ import { sessions, userRoles, users } from "../db/schema";
 import { secureHash, writeAudit } from "../audit/write";
 import { RequestError } from "../http";
 import { orgScope, type SessionUser } from "./access";
-import { limit } from "./rate-limit";
+import { releaseAttempt, removeExpiredBuckets, reserveLoginAttempt } from "./rate-limit";
 
 export const cookieName = "woodsense_session";
 export const sessionSeconds = 12 * 60 * 60;
@@ -27,21 +27,27 @@ async function rolesFor(db: Database | Transaction, id: string, organizationId: 
 }
 
 export async function signIn(db: Database, input: unknown, ip: string) {
-  limit("login:" + ip, 10);
+  await reserveLoginAttempt(db, secureHash("login:ip:" + ip), 10, 60);
+  await removeExpiredBuckets(db);
   const result = credentials.safeParse(input);
   if (!result.success) throw new RequestError(400, "กรอกอีเมลและรหัสผ่านให้ถูกต้อง");
   const { email, password } = result.data;
+  const accountKey = secureHash("login:account:" + email);
+  const expiresAt = await reserveLoginAttempt(db, accountKey, 10, 15 * 60);
   const [user] = await db.select().from(users).where(eq(users.email, email));
   const correct = await compare(password, user?.passwordHash || dummyHash);
   if (!user || !user.active || !correct) {
     throw new RequestError(401, "อีเมลหรือรหัสผ่านไม่ถูกต้อง");
   }
+  await releaseAttempt(db, accountKey, expiresAt);
 
   const token = randomBytes(32).toString("base64url");
   const sessionId = randomUUID();
   await transact(db, async (tx) => {
     const roles = await rolesFor(tx, user.id, user.organizationId);
-    if (roles.length === 0) throw new RequestError(403, "บัญชียังไม่มีสิทธิ์เข้าระบบ");
+    if (roles.length === 0 || (roles.includes("FARMER") && !user.farmerId)) {
+      throw new RequestError(403, "บัญชียังไม่มีสิทธิ์เข้าระบบ");
+    }
     const expiresAt = new Date(Date.now() + sessionSeconds * 1000);
     await tx.insert(sessions).values({
       id: sessionId, organizationId: user.organizationId, userId: user.id,
@@ -58,14 +64,14 @@ export async function signIn(db: Database, input: unknown, ip: string) {
 export async function userFromToken(token: string | undefined, db: Database = database()): Promise<SessionUser | null> {
   if (!sessionToken.safeParse(token).success || !token) return null;
   const [row] = await db.select({
-    id: users.id, name: users.name, supplierId: users.supplierId,
+    id: users.id, name: users.name, supplierId: users.supplierId, farmerId: users.farmerId,
     organizationId: users.organizationId, sessionId: sessions.id,
   }).from(sessions)
     .innerJoin(users, and(eq(sessions.userId, users.id), eq(sessions.organizationId, users.organizationId)))
     .where(and(eq(sessions.tokenHash, tokenHash(token)), isNull(sessions.revokedAt), gt(sessions.expiresAt, new Date()), eq(users.active, true)));
   if (!row) return null;
   const roles = await rolesFor(db, row.id, row.organizationId);
-  return roles.length ? { ...row, roles } : null;
+  return roles.length && (!roles.includes("FARMER") || row.farmerId) ? { ...row, roles } : null;
 }
 
 export async function signOut(db: Database, user: SessionUser, ip: string) {

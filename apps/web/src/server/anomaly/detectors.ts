@@ -1,6 +1,6 @@
 import type { anomalyTypes, caseTypes } from "../../shared/domain";
 import { grams } from "../domain/context";
-import { indexById, posted, type Commerce, type Registry } from "../domain/data";
+import { indexById, posted, type Commerce, type Registry, type TxnRow } from "../domain/data";
 import { intersectsBounds, overlap, plotGeometry } from "../geo/geometry";
 import { groupBy, ledgerByLot, massBalance } from "../ledger/balance";
 import { quotaStorage, salesEligibility } from "../quota/service";
@@ -28,7 +28,12 @@ export type GpsSignal = {
   district: string; bounds: [number, number, number, number];
 };
 
-export function detect(reg: Registry, data: Commerce, policy: Awaited<ReturnType<typeof procurement>>, gps: GpsSignal[] = []) {
+type DetectionScope = {
+  plotIds: Set<string>; lotIds: Set<string>; transactionIds: Set<string>; duplicatePeers: TxnRow[];
+};
+
+export function detect(reg: Registry, data: Commerce, policy: Awaited<ReturnType<typeof procurement>>, gps: GpsSignal[] = [],
+  scope?: DetectionScope) {
   const result: Finding[] = [];
   const plots = indexById(reg.plots);
   const txns = indexById(data.transactions);
@@ -50,6 +55,7 @@ export function detect(reg: Registry, data: Commerce, policy: Awaited<ReturnType
       evidence: [{ kind: "PLOT", id: plot.id }, ...(model ? [{ kind: "MODEL_RESULT", id: model.id }] : []),
         ...(model?.evidenceId ? [{ kind: "SVG", id: model.evidenceId }] : [])],
     };
+    if (scope && !scope.plotIds.has(plot.id)) return valid;
     if (!valid || stale || failed || model?.modelStatus === null || analysisJob?.outcome === "NO_RESULT") result.push({
       ...base, type: "INSUFFICIENT_DATA", severity: "MEDIUM",
       reasonCode: !valid ? "INVALID_GEOMETRY" : stale ? "STALE_MODEL_RESULT" : failed ? "ANALYSIS_JOB_FAILED" : "ML_NO_RESULT",
@@ -76,6 +82,7 @@ export function detect(reg: Registry, data: Commerce, policy: Awaited<ReturnType
     const a = bounds[i];
     for (let j = i + 1; j < bounds.length && bounds[j].minLng <= a.maxLng; j++) {
       const b = bounds[j];
+      if (scope && !scope.plotIds.has(a.plot.id) && !scope.plotIds.has(b.plot.id)) continue;
       if (!intersectsBounds(a, b)) continue;
       const hit = overlap(a.plot.geometry, b.plot.geometry);
       if (!hit) continue;
@@ -96,6 +103,7 @@ export function detect(reg: Registry, data: Commerce, policy: Awaited<ReturnType
   }
 
   for (const row of data.quotas) {
+    if (scope && !scope.plotIds.has(row.plotId)) continue;
     const plot = plots.get(row.plotId);
     if (!plot) continue;
     const consumed = grams(row.consumedKg);
@@ -139,13 +147,16 @@ export function detect(reg: Registry, data: Commerce, policy: Awaited<ReturnType
       evidence: [{ kind: "TRANSACTION", id: row.id }],
     });
   }
-  for (const row of [...data.transactions].sort((a, b) => +a.createdAt - +b.createdAt
+  const candidates = scope ? data.transactions.filter(({ id }) => scope.transactionIds.has(id)) : data.transactions;
+  const duplicateRows = scope ? [...candidates, ...scope.duplicatePeers] : [...candidates];
+  for (const row of duplicateRows.sort((a, b) => +a.createdAt - +b.createdAt
     || Number(a.status === "SUSPECTED_DUPLICATE") - Number(b.status === "SUSPECTED_DUPLICATE")
     || compareTransactionCodes(a.code, b.code) || txnOrder(a, b))) {
     if (!["PURCHASE", "TRANSFER", "INTAKE"].includes(row.type)) continue;
     if (row.status !== "REJECTED" && row.status !== "CANCELLED" && row.duplicateDecision !== "DISTINCT") {
       const peer = seen.get(row.documentHash);
-      if (peer) result.push({
+      if (!peer) seen.set(row.documentHash, row);
+      else if (!scope || scope.transactionIds.has(row.id)) result.push({
         type: "DUPLICATE_TRANSACTION", subjects: [row.id], seasonId: row.seasonId, plotId: row.sourcePlotId ?? undefined,
         synthetic: row.provenance === "SYNTHETIC", severity: "MEDIUM", reasonCode: "SAME_DOCUMENT_HASH",
         explanationTh: "พบธุรกรรมที่มีลายนิ้วมือเอกสารตรงกับรายการก่อนหน้า",
@@ -153,8 +164,8 @@ export function detect(reg: Registry, data: Commerce, policy: Awaited<ReturnType
           supplierIds: [...new Set([row.supplierId, peer.supplierId])] },
         evidence: [{ kind: "TRANSACTION", id: row.id }, { kind: "TRANSACTION", id: peer.id }],
       });
-      else seen.set(row.documentHash, row);
     }
+    if (scope && !scope.transactionIds.has(row.id)) continue;
     if (!posted(row) || (net.get(row.id) ?? 0) <= 0) continue;
     if (row.type === "PURCHASE" && (!row.sourcePlotId || !row.lotId)) {
       missingOrigin(row, row.sourcePlotId ? "MISSING_PURCHASE_LOT" : "MISSING_SOURCE_PLOT");
@@ -168,9 +179,13 @@ export function detect(reg: Registry, data: Commerce, policy: Awaited<ReturnType
     row.type === "INTAKE" && row.lotId && (net.get(row.id) ?? 0) > 0).map(({ lotId }) => lotId));
   const olderPurchaseLots = new Set(data.transactions.filter((row) => row.type === "PURCHASE" && row.lotId
     && (net.get(row.id) ?? 0) > 0).map(({ lotId }) => lotId));
+  // A movement can contribute evidence in two lots under the same finding key.
+  const ledgerPeers = scope ? new Set(data.ledger.filter((row) => scope.lotIds.has(row.lotId)).map((row) => row.transactionId)) : undefined;
+  ledgerPeers?.delete(null);
   for (const entries of ledgerByLot(data).values()) {
     const { lotId, holderId, seasonId } = entries[0];
-    if (!parents.has(lotId) && !olderPurchaseLots.has(lotId) && !activeIntakeLots.has(lotId)
+    const selectedLot = !scope || scope.lotIds.has(lotId);
+    if (selectedLot && !parents.has(lotId) && !olderPurchaseLots.has(lotId) && !activeIntakeLots.has(lotId)
       && entries.some((entry) => entry.movement === "OPENING" && grams(entry.quantityKg) > 0)) {
       result.push({
         type: "MISSING_TRACEABILITY", subjects: [lotId], seasonId, synthetic: entries.every((entry) => entry.provenance === "SYNTHETIC"),
@@ -178,7 +193,9 @@ export function detect(reg: Registry, data: Commerce, policy: Awaited<ReturnType
         relatedEntities: { lotIds: [lotId], supplierIds: [holderId] }, evidence: [{ kind: "LOT", id: lotId }],
       });
     }
+    if (!selectedLot && !entries.some((entry) => ledgerPeers?.has(entry.transactionId))) continue;
     for (const row of massBalance(entries, policy.mass_balance_tolerance).timeline.filter((entry) => entry.violation)) {
+      if (!selectedLot && !ledgerPeers?.has(row.transactionId)) continue;
       const txn = row.transactionId ? txns.get(row.transactionId) : undefined;
       const { lotId, holderId, seasonId, provenance } = entries[0];
       result.push({
@@ -192,7 +209,7 @@ export function detect(reg: Registry, data: Commerce, policy: Awaited<ReturnType
     }
   }
 
-  const phoneGroups = groupBy(reg.farmers.filter((row) => row.provenance === "SYNTHETIC" && !!row.phone?.trim()),
+  const phoneGroups = groupBy((scope ? [] : reg.farmers).filter((row) => row.provenance === "SYNTHETIC" && !!row.phone?.trim()),
     (row) => row.phone!.normalize("NFKC").replace(/[^a-z0-9]/gi, "").toUpperCase());
   for (const [phone, group] of phoneGroups) {
     if (!phone || group.length <= 2) continue;
@@ -207,6 +224,7 @@ export function detect(reg: Registry, data: Commerce, policy: Awaited<ReturnType
     });
   }
   for (const signal of gps) {
+    if (scope && !scope.transactionIds.has(signal.transactionId)) continue;
     const row = txns.get(signal.transactionId);
     const vehicle = vehicles.get(signal.vehicleId);
     const [minLng, minLat, maxLng, maxLat] = signal.bounds;

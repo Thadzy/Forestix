@@ -1,5 +1,5 @@
 import { domainWrite } from "@/server/api/domain";
-import { analysisRoles, requireUser } from "@/server/auth/access";
+import { analysisRoles, requireStaff } from "@/server/auth/access";
 import { requestUser } from "@/server/auth/request";
 import { database } from "@/server/db/client";
 import { apiError } from "@/server/http";
@@ -12,7 +12,7 @@ type Route = { params: Promise<{ id: string }> };
 
 export async function GET(request: Request, { params }: Route) {
   try {
-    const [actor, { id }] = await Promise.all([requestUser().then(requireUser), params]);
+    const [actor, { id }] = await Promise.all([requestUser().then(requireStaff), params]);
     const query = imageryQuery.parse(Object.fromEntries(new URL(request.url).searchParams));
     const db = database();
     const plot = await imageryPlot(db, actor, id);

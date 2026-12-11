@@ -36,12 +36,12 @@ test("alert badge shows a capped count and stays clear in the review queue", asy
   await bell.click();
   pending = alertFeed(page);
   if (feed.count > feed.items.length) {
-    await dialog.getByRole("link", { name: "ดูคิวตรวจสอบ" }).click();
+    await dialog.getByRole("link", { name: "ดูเคสตรวจสอบ" }).click();
   } else {
     await page.keyboard.press("Escape");
-    await page.getByRole("link", { name: /คิวตรวจสอบ/ }).first().click();
+    await page.getByRole("link", { name: /เคสตรวจสอบ/ }).first().click();
   }
-  await page.waitForURL((url) => url.pathname === "/review");
+  await page.waitForURL((url) => url.pathname === "/cases");
   expect((await pending).count).toBe(0);
   await expect(page.getByRole("button", { name: "แจ้งเตือน", exact: true })).toHaveText("");
 });

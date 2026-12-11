@@ -1,4 +1,4 @@
-import { analysisRoles, requireRole, requireUser } from "@/server/auth/access";
+import { analysisRoles, requireStaff, requireWriteRole } from "@/server/auth/access";
 import { requestUser } from "@/server/auth/request";
 import { database } from "@/server/db/client";
 import { apiError, requestIp, verifyOrigin } from "@/server/http";
@@ -8,7 +8,7 @@ type RouteContext = { params: Promise<{ id: string }> };
 
 export async function GET(_request: Request, { params }: RouteContext) {
   try {
-    const user = requireUser(await requestUser());
+    const user = requireStaff(await requestUser());
     const { id } = await params;
     return Response.json({ job: await readJob(database(), user, id) });
   } catch (error) { return apiError(error); }
@@ -17,7 +17,7 @@ export async function GET(_request: Request, { params }: RouteContext) {
 export async function DELETE(request: Request, { params }: RouteContext) {
   try {
     verifyOrigin(request);
-    const user = requireRole(await requestUser(), analysisRoles);
+    const user = requireWriteRole(await requestUser(), analysisRoles);
     const { id } = await params;
     const job = await cancelJob(database(), user, id, requestIp(request.headers));
     return Response.json({ job });

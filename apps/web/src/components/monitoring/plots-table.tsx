@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown, ArrowDownUp, ArrowRight, ArrowUp, Columns3, Download, Filter, Map, ScanLine, Search } from "lucide-react";
+import { ArrowDown, ArrowDownUp, ArrowUp, Columns3, Filter, Map, ScanLine, Search } from "lucide-react";
 import { createColumnHelper, flexRender, getCoreRowModel, useReactTable } from "@tanstack/react-table";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -8,12 +8,12 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/empty-state";
 import { ProvenanceBadge } from "@/components/provenance-badge";
-import { dateTime, districtLabel, provenanceLabels, quantity, statuses, url } from "@/shared/monitoring";
+import { dateTime, districtLabel, percent, provenanceLabels, quantity, statuses, url } from "@/shared/monitoring";
 import type { PlotListRow, PlotSort } from "@/server/plots/list-view";
 import { api, json } from "./api";
 import { BusyButton, Toast, type Notice } from "./feedback";
 import { ReviewAction } from "./plot-actions";
-import { QuotaBar, StatusChip } from "./ui";
+import { StatusChip } from "./ui";
 
 type Params = Record<string, string | undefined>;
 const column = createColumnHelper<PlotListRow>();
@@ -21,12 +21,12 @@ const numeric = new Set(["areaRai", "quota"]);
 const lowPriority = new Set(["finalVerifiedStatus", "eligibility", "last", "provenance"]);
 const mobile = new Set(["code", "farmer", "district", "areaRai", "modelStatus", "risk"]);
 const labels: Record<string, string> = {
-  code: "Plot ID", farmer: "เกษตรกร", district: "อำเภอ", areaRai: "พื้นที่ (ไร่)", modelStatus: "Model", finalVerifiedStatus: "Final",
-  eligibility: "สิทธิ์รับซื้อ", risk: "Risk", quota: "ใช้โควตา", last: "วิเคราะห์ล่าสุด", provenance: "แหล่งข้อมูล",
+  code: "รหัสแปลง", farmer: "เกษตรกร", district: "อำเภอ", areaRai: "พื้นที่ (ไร่)", modelStatus: "ผลโมเดล", finalVerifiedStatus: "ผลตรวจ",
+  eligibility: "สิทธิ์รับซื้อ", risk: "ความเสี่ยง", quota: "ใช้โควตา", last: "วิเคราะห์ล่าสุด", provenance: "แหล่งข้อมูล",
 };
 const filterFields = [
-  ["modelStatus", "Model", statuses.model], ["finalStatus", "Final", statuses.final],
-  ["eligibility", "สิทธิ์รับซื้อ", statuses.eligibility], ["riskLevel", "Risk", statuses.risk],
+  ["modelStatus", "ผลโมเดล", statuses.model], ["finalStatus", "ผลตรวจ", statuses.final],
+  ["eligibility", "สิทธิ์รับซื้อ", statuses.eligibility], ["riskLevel", "ความเสี่ยง", statuses.risk],
 ] as const;
 
 export function PlotsTable({ rows, count, page, pages, districts, params, canAnalyze, seasonId, cutoffDate }: {
@@ -35,7 +35,7 @@ export function PlotsTable({ rows, count, page, pages, districts, params, canAna
 }) {
   const router = useRouter();
   const [selection, setSelection] = useState<Record<string, boolean>>({});
-  const [visibility, setVisibility] = useState<Record<string, boolean>>({});
+  const [visibility, setVisibility] = useState<Record<string, boolean>>({ last: false, provenance: false });
   const [notice, setNotice] = useState<Notice | null>(null);
   const [busy, setBusy] = useState(false);
   const detail = (id: string) => url("/plots/" + id, { season: params.season });
@@ -56,7 +56,7 @@ export function PlotsTable({ rows, count, page, pages, districts, params, canAna
     column.accessor("risk", { cell: ({ getValue, row }) =>
       <div><StatusChip kind="risk" value={getValue()} tooltip={row.original.riskTooltip} />
         {row.original.riskTooltip && <small className="muted block">{row.original.riskTooltip}</small>}</div> }),
-    column.accessor("quota", { cell: ({ getValue }) => <QuotaBar value={getValue()} compact /> }),
+    column.accessor("quota", { cell: ({ getValue }) => <span className="mono">{percent(getValue())}</span> }),
     column.accessor("last", { cell: ({ getValue }) => <time className="mono">{dateTime(getValue())}</time> }),
     column.accessor("provenance", { cell: ({ getValue }) => <ProvenanceBadge value={getValue()} /> }),
   ].filter((col) => canAnalyze || col.id !== "select");
@@ -73,8 +73,8 @@ export function PlotsTable({ rows, count, page, pages, districts, params, canAna
       {params.farmerId && <input type="hidden" name="farmerId" value={params.farmerId} />}
       <div className="plot-filter-top">
         <label className="search-field"><Search aria-hidden="true" /><input className="field" aria-label="ค้นหาแปลง" name="q"
-          placeholder="ค้นหา Plot ID / เกษตรกร" maxLength={150} defaultValue={params.q} /></label>
-        <Button type="submit" variant="outline"><Search />ค้นหา</Button>
+          placeholder="รหัสแปลงหรือชื่อเกษตรกร" maxLength={150} defaultValue={params.q} /></label>
+        <Button type="submit" variant="outline">ค้นหา</Button>
         <details className="plot-filters">
           <summary><Filter size={16} />ตัวกรอง</summary>
           <div className="plot-filter-grid">
@@ -96,7 +96,7 @@ export function PlotsTable({ rows, count, page, pages, districts, params, canAna
             <div>{table.getAllLeafColumns().filter((col) => !["select", "code"].includes(col.id)).map((col) => <label key={col.id}>
               <input type="checkbox" checked={col.getIsVisible()} onChange={col.getToggleVisibilityHandler()} />{labels[col.id]}</label>)}</div>
           </details>
-          <Button asChild variant="outline"><a href={url("/api/monitoring/export", { ...params, page: undefined, view: "plots" })} download><Download />ส่งออก CSV</a></Button>
+          <Button asChild variant="outline"><a href={url("/api/monitoring/export", { ...params, page: undefined, view: "plots" })} download>ส่งออก CSV</a></Button>
         </div>
       </div>
     </form>
@@ -131,17 +131,16 @@ export function PlotsTable({ rows, count, page, pages, districts, params, canAna
           {row.getVisibleCells().map((cell) => <td key={cell.id} data-column={cell.column.id} data-mobile={mobile.has(cell.column.id) || cell.column.id === "select" || undefined}
             data-priority={lowPriority.has(cell.column.id) ? "low" : undefined} className={numeric.has(cell.column.id) ? "numeric" : undefined}>
             <span className="mobile-table-label">{labels[cell.column.id]}</span>{flexRender(cell.column.columnDef.cell, cell.getContext())}
-            {cell.column.id === "code" && <Link className="mobile-row-link" aria-label={"เปิด " + row.original.code} href={detail(row.id)}><ArrowRight size={16} /></Link>}
           </td>)}</tr>)}</tbody>
       </table>
       <footer className="table-pager">
         <small>หน้า <span className="mono">{page}</span> จาก <span className="mono">{pages}</span></small>
         <div className="work-actions">
           {page > 1 && <Button asChild variant="outline"><Link href={url("/plots", { ...params, page: page - 1 })}>ก่อนหน้า</Link></Button>}
-          {page < pages && <Button asChild variant="outline"><Link href={url("/plots", { ...params, page: page + 1 })}>ถัดไป <ArrowRight /></Link></Button>}
+          {page < pages && <Button asChild variant="outline"><Link href={url("/plots", { ...params, page: page + 1 })}>ถัดไป</Link></Button>}
         </div>
       </footer>
-    </div> : <EmptyState title={filtered ? "ไม่พบแปลงตามตัวกรอง" : "ยังไม่มีแปลงในบัญชีนี้"} action={<Button asChild variant="outline"><Link href={filtered ? url("/plots", { season: params.season }) : url("/map", { season: params.season })}><Map />{filtered ? "ล้างตัวกรอง" : "เปิดแผนที่"}</Link></Button>} />}
+    </div> : <EmptyState title={filtered ? "ไม่พบแปลงตามตัวกรอง" : "ยังไม่มีแปลง"} action={<Button asChild variant="outline"><Link href={filtered ? url("/plots", { season: params.season }) : url("/map", { season: params.season })}><Map />{filtered ? "ล้างตัวกรอง" : "เปิดแผนที่"}</Link></Button>} />}
     <Toast notice={notice} close={() => setNotice(null)} />
   </>;
 }

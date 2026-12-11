@@ -1,10 +1,9 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Background, BackgroundVariant, Controls, Handle, Position, ReactFlow, type Edge, type Node, type NodeProps, type ReactFlowInstance } from "@xyflow/react";
-import { ArrowDownToLine, Factory, Network, Search, Sprout, Truck, Unlink2, UserRound, Warehouse } from "lucide-react";
+import { Controls, Handle, Position, ReactFlow, type Edge, type Node, type NodeProps, type ReactFlowInstance } from "@xyflow/react";
+import { Factory, Network, Search, Sprout, Truck, Unlink2, UserRound, Warehouse } from "lucide-react";
 import { BalanceRisk } from "@/components/monitoring/balance-risk";
-import { PageHeading } from "@/components/monitoring/ui";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/empty-state";
 import { percent, quantity, url } from "@/shared/monitoring";
@@ -25,14 +24,15 @@ function TraceCard({ data, selected }: NodeProps<FlowNode>) {
   return <div className="ops-trace-node" data-active={!!selected} data-broken={broken}>
     {!broken && <Handle type="target" position={Position.Left} isConnectable={false} />}
     <span className="inline-flex items-center gap-1"><Icon size={16} aria-hidden="true" />
-      <span className="mono truncate">{data.code || data.label}</span></span>
-    <span className="muted">{broken ? "MISSING_TRACEABILITY" : (data.kind === "RESTRICTED" ? data.label
-      : stages[data.lane] + (data.lotRisk?.level === "HIGH" ? " · Risk สูง" : ""))}</span>
+      <span className="mono">{data.code || data.label}</span></span>
+    <span className="muted">{broken ? "เส้นทางขาดหาย" : (data.kind === "RESTRICTED" ? data.label
+      : stages[data.lane] + (data.lotRisk?.level === "HIGH" ? " · เสี่ยงสูง" : ""))}</span>
     <Handle type="source" position={Position.Right} isConnectable={false} />
   </div>;
 }
 const nodeTypes = { traceNode: TraceCard };
-const initialOrigins = 8;
+const initialOrigins = 6;
+const fitOptions = { padding: { left: 48, right: 24, y: 16 }, maxZoom: 1 };
 
 function Tree({ graph, active, select }: { graph: Graph; active: string; select: (id: string) => void }) {
   const map = new Map(graph.nodes.map((n) => [n.id, n]));
@@ -79,44 +79,40 @@ function GraphView({ graph, season, shownTree }: { graph: Graph; season?: string
   const flowNodes: FlowNode[] = graph.nodes.filter(({ id }) => !collapsed.has(id)).map((data) => {
     const row = lanes.get(data.lane) ?? 0;
     lanes.set(data.lane, row + 1);
-    return { id: data.id, type: "traceNode", position: { x: data.lane * 252, y: row * 80 },
+    return { id: data.id, type: "traceNode", position: { x: data.lane * 225, y: row * 74 },
       data, selected: active === data.id, draggable: false, selectable: true, ariaLabel: data.code || data.label };
   });
   const edges: Edge[] = graph.edges.filter(({ source, target }) => !collapsed.has(source) && !collapsed.has(target))
     .map(({ id, source, target, kg, broken, kind }) => ({
-    id, source, target, label: `${quantity(kg)} kg`, type: "smoothstep",
+    id, source, target, type: "smoothstep",
+    label: source === active || target === active ? quantity(kg) + " kg" : undefined,
     style: { stroke: broken ? "#A31F16" : "#64748B", strokeDasharray: broken ? "6 4" : undefined, strokeWidth: 1.5 },
-    labelStyle: { fill: broken ? "#A31F16" : "#334155", fontSize: 12 },
+    labelStyle: { fill: broken ? "#A31F16" : "#334155", fontSize: 13 },
     ariaLabel: `${kind} ${quantity(kg)} kg`, labelBgStyle: { fill: "#FFFFFF", fillOpacity: 0.94 },
   }));
-  const rootNode = flowNodes.find(({ id }) => id === graph.root);
   const nodeLink = selected?.kind === "PLOT" ? url("/plots/" + selected.entityId, { season })
     : selected?.kind === "FARMER" ? url("/data", { season, farmer: selected.entityId })
-    : selected?.kind === "LOT" ? url("/quota", { season, tab: "balance", level: "LOT", ledger: selected.entityId })
+    : selected?.kind === "LOT" ? url("/purchasing", { season, tab: "quota", view: "balance", level: "LOT", ledger: selected.entityId })
     : selected?.kind === "VEHICLE" ? url("/data", { season, tab: "vehicles", id: selected.entityId })
-    : selected?.kind === "TRANSACTION" ? url("/transactions", { season, txn: selected.entityId }) : undefined;
+    : selected?.kind === "TRANSACTION" ? url("/purchasing", { tab: "transactions", season, txn: selected.entityId }) : undefined;
   return <div className="ops-trace">
     <div>
       {!shownTree && <><div className="ops-trace-desktop">
         <div className="ops-actions mb-2">
-          <Button variant="outline" onClick={() => void flow.current?.fitView({ padding: 0.12, maxZoom: 1 })}>พอดีกราฟ</Button>
+          <Button variant="outline" onClick={() => void flow.current?.fitView(fitOptions)}>พอดีกราฟ</Button>
           {origins.length > initialOrigins && <Button variant="outline" onClick={() => {
             if (showOrigins) setActive(graph.root);
             setShowOrigins(!showOrigins);
           }}>{showOrigins ? "ย่อแปลงต้นทาง" : `+ ${origins.length - initialOrigins} แปลงต้นทาง`}</Button>}
         </div>
-        <div className="ops-lanes muted" aria-label="ลำดับการไหล">{stages.map((stage) => <span key={stage}>{stage}</span>)}</div>
-        <div className="work-panel ops-trace-canvas">
+        <div className="work-panel ops-trace-canvas" aria-label="กราฟเส้นทางล็อต">
           <ReactFlow nodes={flowNodes} edges={edges} nodeTypes={nodeTypes}
             onNodeClick={(_, node) => setActive(node.id)} onSelectionChange={({ nodes }) => { if (nodes[0]) setActive(nodes[0].id); }}
-            defaultViewport={{ x: 0, y: 0, zoom: 0.9 }}
-            onInit={(instance) => {
-              flow.current = instance;
-              if (rootNode) void instance.setCenter(rootNode.position.x + 100, rootNode.position.y + 28, { zoom: 0.9 });
-            }}
+            fitView fitViewOptions={fitOptions}
+            onInit={(instance) => { flow.current = instance; }}
             minZoom={0.08} maxZoom={1.6}
-            nodesConnectable={false} nodesDraggable={false} proOptions={{ hideAttribution: true }} aria-label="กราฟเส้นทางสมดุลมวล">
-            <Background variant={BackgroundVariant.Dots} gap={18} color="#CBD5E1" /><Controls showInteractive={false} showFitView={false} />
+            nodesConnectable={false} nodesDraggable={false} proOptions={{ hideAttribution: true }} aria-label="กราฟเส้นทางล็อต">
+            <Controls showInteractive={false} showFitView={false} />
           </ReactFlow>
         </div>
       </div><div className="ops-trace-mobile"><Tree graph={graph} active={active} select={setActive} /></div></>}
@@ -124,25 +120,25 @@ function GraphView({ graph, season, shownTree }: { graph: Graph; season?: string
     </div>
     <aside className="work-panel ops-side">
       <h2 className="font-semibold">รายละเอียดเส้นทาง</h2>
-      {selected && <div>
+      {selected && <div className="ops-trace-summary">
         <strong className="mono ops-id">{selected.code || selected.label}</strong>
         {selected.code && selected.label !== selected.code && <p>{selected.label}</p>}
-        {selected.kind === "UNKNOWN" && <Notice warning>ไม่ทราบที่มา · MISSING_TRACEABILITY
-          <a className="work-link block" href={url("/anomalies", { season, type: "MISSING_TRACEABILITY" })}>ดูเคสเส้นทางขาดหาย</a>
+        {selected.kind === "UNKNOWN" && <Notice warning>ไม่ทราบที่มา
+          <a className="work-link block" href={url("/cases", { season, type: "MISSING_TRACEABILITY" })}>ดูเคสเส้นทางขาดหาย</a>
         </Notice>}
         {selected.kind === "LOT" && <div className="ops-stack mt-2">
-          <div>Risk ล็อต <BalanceRisk risk={selected.lotRisk} /></div>
-          <div>Risk ผู้ถือ <BalanceRisk risk={selected.holderRisk} /></div>
+          <div>ความเสี่ยงล็อต <BalanceRisk risk={selected.lotRisk} /></div>
+          <div>ความเสี่ยงผู้ถือ <BalanceRisk risk={selected.holderRisk} /></div>
         </div>}
         {nodeLink && <a href={nodeLink} className="work-link">{selected?.kind === "PLOT" ? "เปิดหน้าแปลง" : selected?.kind === "TRANSACTION" ? "เปิดธุรกรรม" : selected?.kind === "LOT" ? "เปิดล็อต" : selected?.kind === "FARMER" ? "เปิดข้อมูลเกษตรกร" : "เปิดข้อมูลรถ"}</a>}
       </div>}
       <h3 className="font-semibold">สัดส่วนจากแปลงต้นทาง</h3>
       {attribution.length ? <OpsTable label="น้ำหนักและสัดส่วนรายแปลง" rows={attribution} columns={[
-        { key: "plot", label: "Plot ID", cell: (r) => r.plotId
+        { key: "plot", label: "รหัสแปลง", cell: (r) => r.plotId
           ? <a className="work-link mono" href={url("/plots/" + r.plotId, { season })}>{graph.plotCodes[r.plotId] ?? r.plotId}</a> : "ไม่ทราบที่มา / นอกขอบเขต" },
         { key: "kg", label: "น้ำหนัก (kg)", priority: true, numeric: true, cell: (r) => quantity(r.kg) },
         { key: "share", label: "สัดส่วน", priority: true, numeric: true, cell: (r) => percent(r.sharePct) },
-      ]} /> : <p className="muted">เลือกล็อตในเส้นทางเพื่อดูสัดส่วนแปลงต้นทาง</p>}
+      ]} /> : <p className="muted">ไม่มีข้อมูลสัดส่วนแปลงต้นทาง</p>}
     </aside>
   </div>;
 }
@@ -151,11 +147,11 @@ export function TraceView({ results, graph, params, selectedKind, selectedId, mi
   results: SearchResults; graph?: Graph; params: Record<string, string | number | undefined>;
   selectedKind?: keyof typeof traceKinds; selectedId?: string; missing: boolean;
 }) {
-  const link = (patch: typeof params = {}) => url("/trace", { ...params, ...patch });
+  const link = (patch: typeof params = {}) => url("/purchasing", { ...params, ...patch, tab: "trace" });
   const season = String(params.season ?? "");
   return <>
-    <PageHeading title="Traceability" />
-    <form action="/trace" className="ops-filter">
+    <form action="/purchasing" className="ops-filter" key={JSON.stringify(params)}>
+      <input type="hidden" name="tab" value="trace" />
       <input type="hidden" name="season" value={season} />
       <label className="ops-field ops-search">ค้นหาเส้นทาง<input className="field" name="q" maxLength={150}
         defaultValue={String(params.q ?? "")} placeholder="รหัสล็อต, ธุรกรรม, แปลง หรือรับเข้าโรงงาน" /></label>
@@ -163,11 +159,9 @@ export function TraceView({ results, graph, params, selectedKind, selectedId, mi
       <Button variant="outline" type="submit"><Search />ค้นหา</Button>
     </form>
     <div className="ops-stack">
-      <Notice>Mass-balance traceability ไม่ใช่การยืนยันแหล่งที่มาทางกายภาพรายเมล็ด</Notice>
-      {missing && <Notice warning>ไม่พบรายการสำหรับ Traceability ในฤดูกาลนี้</Notice>}
+      {missing && <Notice warning>ไม่พบรายการในฤดูกาลนี้</Notice>}
       {graph && <section className="ops-stack">
         <div className="ops-actions">
-          <span className="ops-tag">โหมด Mass balance</span>
           {selectedKind !== "PLOT" && selectedKind !== "INTAKE" && (["backward", "both", "forward"] as const).map((direction) =>
             <Button key={direction} asChild size="sm" variant={(params.direction ?? "both") === direction ? "default" : "outline"}>
               <a aria-current={(params.direction ?? "both") === direction ? "page" : undefined} href={link({ id: selectedId, kind: selectedKind, direction })}>
@@ -175,7 +169,7 @@ export function TraceView({ results, graph, params, selectedKind, selectedId, mi
               </a>
             </Button>)}
           <Button asChild size="sm" variant="outline" className="ops-trace-mode"><a href={link({ id: selectedId, kind: selectedKind, view: params.view === "tree" ? undefined : "tree" })}>
-            {params.view === "tree" ? <Network /> : <ArrowDownToLine />}{params.view === "tree" ? "ดูกราฟ" : "ดูแบบต้นไม้"}
+            {params.view === "tree" ? "ดูกราฟ" : "ดูแบบต้นไม้"}
           </a></Button>
         </div>
         <GraphView key={selectedId + String(params.direction ?? "")} graph={graph} season={season} shownTree={params.view === "tree"} />

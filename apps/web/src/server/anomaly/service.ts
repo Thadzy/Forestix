@@ -6,12 +6,13 @@ import { orgScope, requireDifferentConfirmer, type SessionUser } from "../auth/a
 import type { Database, Transaction } from "../db/client";
 import { anomalyCases, caseDecisions, fieldVisits, investigations, plots, systemSettings } from "../db/schema";
 import { audit, conflict, detectionRoles, missing, mutate, ownedBy, page, pageQuery, uuidQuery, type Mutation, type Reader } from "../domain/context";
-import { commerce, registry } from "../domain/data";
+import { commerce, registry, type TxnRow } from "../domain/data";
 import { procurement, riskPolicy } from "../domain/policy";
 import { matchesPlotDistrict } from "../geo/pilot";
 import { assess } from "../risk/engine";
 import { storeAssessments } from "../risk/service";
-import { detect, findingKey, type Entities } from "./detectors";
+import { detect, findingKey, type Entities, type GpsSignal } from "./detectors";
+import { detectTransactionChanges } from "./transaction-scope";
 
 const gpsSchema = z.array(z.object({
   vehicleId: z.uuid(), transactionId: z.uuid(), longitude: z.number().min(-180).max(180),
@@ -34,19 +35,25 @@ export function legacyFinding(row: Pick<typeof anomalyCases.$inferSelect, "type"
     || row.type === "YIELD_MISMATCH" && row.reasonCode === "SALES_ON_INELIGIBLE_PLOT";
 }
 
-export async function refreshDetection(tx: Transaction, ctx: Mutation, seasonId?: string) {
+export async function refreshDetection(tx: Transaction, ctx: Mutation, seasonId?: string, changes?: readonly TxnRow[]) {
   const { actor } = ctx;
-  const [reg, data, policy, rules, prior, gpsSettings] = await Promise.all([
-    registry(tx, actor), commerce(tx, actor), procurement(tx, actor), riskPolicy(tx, actor),
-    tx.select().from(anomalyCases).where(orgScope(anomalyCases.organizationId, actor)),
+  const [policy, rules, gpsSettings] = await Promise.all([
+    procurement(tx, actor), riskPolicy(tx, actor),
     tx.select({ value: systemSettings.value }).from(systemSettings).where(and(
       orgScope(systemSettings.organizationId, actor), eq(systemSettings.key, "synthetic_vehicle_gps"),
       eq(systemSettings.provenance, "SYNTHETIC"), lte(systemSettings.effectiveAt, new Date()),
     )).orderBy(desc(systemSettings.version)).limit(1),
   ]);
+  const gps = gpsSchema.parse(gpsSettings[0]?.value ?? []);
+  const scoped = seasonId && changes;
+  const { reg, data, matches } = scoped ? await detectTransactionChanges(tx, actor, seasonId, changes, policy, gps)
+    : await loadFullDetection(tx, actor, policy, gps);
   if (seasonId && !reg.seasons.some(({ id }) => id === seasonId)) throw missing("ไม่พบฤดูกาล");
-  const matches = detect(reg, data, policy, gpsSchema.parse(gpsSettings[0]?.value ?? []));
   const selected = matches.filter((row) => !seasonId || !row.seasonId || row.seasonId === seasonId);
+  const keys = matches.map((row) => findingKey(row.type, row.subjects, row.seasonId));
+  const prior = scoped && !keys.length ? [] : await tx.select().from(anomalyCases).where(and(
+    orgScope(anomalyCases.organizationId, actor), scoped ? inArray(anomalyCases.dedupeKey, keys) : undefined,
+  ));
   const superseded = prior.filter((row) => legacyFinding(row) && !row.dedupeKey.endsWith(":" + row.id));
   if (superseded.length) {
     const ids = superseded.map(({ id }) => id);
@@ -79,8 +86,15 @@ export async function refreshDetection(tx: Transaction, ctx: Mutation, seasonId?
   });
   const riskFindings = matches.filter((row) =>
     known.get(findingKey(row.type, row.subjects, row.seasonId))?.status !== "RESOLVED_FALSE_POSITIVE");
-  const riskWritten = await storeAssessments(tx, ctx, assess(reg, data, riskFindings, policy, rules, seasonId), seasonId);
+  const riskWritten = await storeAssessments(tx, ctx, assess(reg, data, riskFindings, policy, rules, seasonId),
+    seasonId, scoped ? reg.plots.map(({ id }) => id) : undefined);
   return { detected: selected.length, created: inserted.length, riskWritten };
+}
+
+async function loadFullDetection(tx: Transaction, actor: SessionUser, policy: Awaited<ReturnType<typeof procurement>>,
+  gps: GpsSignal[]) {
+  const [reg, data] = await Promise.all([registry(tx, actor), commerce(tx, actor)]);
+  return { reg, data, matches: detect(reg, data, policy, gps) };
 }
 
 export function runDetection(db: Database, ctx: Mutation, input: unknown) {

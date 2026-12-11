@@ -17,7 +17,7 @@ import { latestValidationPair, validationReaders } from "@/server/validation/ser
 import { roleLabels } from "@/shared/domain";
 import { dateTime, quantity, url } from "@/shared/monitoring";
 
-export const metadata = { title: "รายงาน & Audit" };
+export const metadata = { title: "รายงาน" };
 
 export default async function ReportsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const [actor, search] = await Promise.all([pageUser(), searchParams.then(opsParams)]);
@@ -37,12 +37,12 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
   const choices = (key: "entity" | "action") => [...new Set(options.map((row) => row[key]))].sort()
     .map((value) => ({ label: value, value }));
 
-  return <div className="work-page">
-    <PageHeading title="รายงาน & Audit" />
+  return <div className="work-page reports-page">
+    <PageHeading title="รายงาน" />
     <nav className="review-tabs" aria-label="ส่วนของรายงาน">
       <Link href={href("/reports")} aria-current={tab === "summary" ? "page" : undefined}>รายงาน</Link>
-      <Link href={href("/reports", { tab: "audit" })} aria-current={tab === "audit" ? "page" : undefined}>Audit trail</Link>
-      {canSeeValidation && <Link href={href("/reports", { tab: "validation" })} aria-current={tab === "validation" ? "page" : undefined}>Validation</Link>}
+      <Link href={href("/reports", { tab: "audit" })} aria-current={tab === "audit" ? "page" : undefined}>ประวัติรายการ</Link>
+      {canSeeValidation && <Link href={href("/reports", { tab: "validation" })} aria-current={tab === "validation" ? "page" : undefined}>ผลทดสอบระบบ</Link>}
     </nav>
     {tab === "summary" && <section className="work-panel detail-block">
       <SectionHeader title="สรุปฤดูกาล" />
@@ -53,7 +53,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
           <div><dt>{summaryFields.openPlotCases}</dt><dd className="mono">{quantity(cases.openPlotCases)}</dd></div>
         </dl>}
         <div className="work-actions">
-          <Link className="work-link" href={href("/review")}>ดูคิวตรวจสอบ</Link>
+          <Link className="work-link" href={href("/cases")}>ดูเคสตรวจสอบ</Link>
           <Button asChild><Link href={href("/reports/print")}>ดูก่อนพิมพ์</Link></Button>
           <Button asChild variant="outline"><a href={href("/api/reports/season")}>ดาวน์โหลด CSV</a></Button>
         </div>
@@ -75,10 +75,10 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
         <Button asChild variant="outline"><a href={url("/api/reports/audit", { ...filters, offset: undefined })}>ดาวน์โหลด Audit CSV</a></Button>
         {filters.entityId && <Link className="work-link" href={href("/reports", { tab: "audit" })}>ดู Audit ทั้งหมด</Link>}
       </form>
-      <ReviewTable label="Audit trail" columns={["เวลา", "ผู้ทำรายการ", "บทบาท", "การทำรายการ", "ประเภทข้อมูล", "รายละเอียด"]}
+      <ReviewTable label="ประวัติรายการ" columns={["เวลา", "ผู้ทำรายการ", "บทบาท", "การทำรายการ", "ประเภทข้อมูล", "รายละเอียด"]}
         empty="ไม่พบรายการ Audit ตามตัวกรอง" rows={audit.items.map((row) => ({ id: row.id, cells: [
           <time key="at" className="mono">{dateTime(row.at)}</time>, row.actor ?? "ระบบ", row.roles.map((role) => roleLabels[role]).join(" · "),
-          <code key="action">{row.action}</code>, <span key="entity">{row.entity} <code title={row.entityId}>{row.entityId.slice(0, 8)}</code></span>,
+          <code key="action">{row.action}</code>, <span key="entity">{row.entity} <code title={row.entityId}>{row.entityId}</code></span>,
           <details key="detail" className="review-audit-data"><summary>ดูรายการเปลี่ยนแปลง</summary>
             <pre>{JSON.stringify({ ก่อน: row.before, หลัง: row.after }, null, 2)}</pre>
           </details>,

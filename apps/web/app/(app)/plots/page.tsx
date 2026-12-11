@@ -13,7 +13,7 @@ import { procurement } from "@/server/domain/policy";
 import { listPageSize, plotListParams, plotsList } from "@/server/plots/list-view";
 import { url } from "@/shared/monitoring";
 
-export const metadata = { title: "ตรวจสอบแปลง" };
+export const metadata = { title: "ทะเบียนแปลง" };
 
 export default async function PlotsPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const [actor, search] = await Promise.all([pageUser(), searchParams]);
@@ -25,12 +25,12 @@ export default async function PlotsPage({ searchParams }: { searchParams: Promis
   const pages = Math.max(1, Math.ceil(rows.length / listPageSize));
   const page = Math.min(pages, params.number);
   const state = { ...params.filters, season: season?.code, sort: params.sort, dir: params.descending ? "desc" : undefined };
-  return <>
-    <PageHeading title="ตรวจสอบแปลง">
+  return <div className="work-page plots-page">
+    <PageHeading title="ทะเบียนแปลง">
       <Button asChild variant="outline"><Link href={url("/map", { season: season?.code })}><Map />เปิดแผนที่</Link></Button>
     </PageHeading>
     <PlotsTable key={JSON.stringify([page, state])} rows={rows.slice((page - 1) * listPageSize, page * listPageSize)} count={rows.length}
       page={page} pages={pages} districts={districts} params={state} seasonId={season?.id} cutoffDate={policy.cutoff_date}
       canAnalyze={actor.roles.some((role) => analysisRoles.some((allowed) => allowed === role))} />
-  </>;
+  </div>;
 }

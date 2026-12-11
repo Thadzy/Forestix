@@ -12,7 +12,7 @@ export type View = { center: [number, number]; zoom: number };
 type Props = {
   plots: MapPlot[]; overlaps?: MapOverlap[]; preview?: PlotGeometry[];
   selected?: string | null; focus?: PlotGeometry; mode?: ColorMode; satellite?: boolean;
-  navigation?: boolean; editing?: boolean; measure?: [number, number][]; initial?: View;
+  navigation?: boolean; overview?: boolean; editing?: boolean; measure?: [number, number][]; initial?: View;
   onReady?: (map: LibreMap | null) => void; onSelect?: (id: string) => void;
   onMeasure?: (coordinate: [number, number]) => void; onMove?: (view: View) => void;
   onBasemapError?: (satellite: boolean) => void;
@@ -71,15 +71,18 @@ export default function MapCanvas(props: Props) {
     };
 
     instance.on("style.load", () => {
-      addWorkLayers(instance);
+      const { overview, onReady } = latest.current;
+      addWorkLayers(instance, overview);
       setStyleVersion((version) => version + 1);
-      if (!styleResolved) return;
-      latest.current.onReady?.(instance);
+      if (!styleResolved && !overview) return;
+      onReady?.(instance);
       setLoaded(true);
       if (didFit) return;
       didFit = true;
       const { focus, plots, initial } = latest.current;
-      if (!initial) fitGeometry(instance, focus ? [focus] : plots.map(({ geometry }) => geometry), { animate: false, maxZoom: focus ? 17 : 14 });
+      if (!initial) fitGeometry(instance, focus ? [focus] : plots.map(({ geometry }) => geometry), {
+        animate: false, maxZoom: overview ? 16 : focus ? 17 : 14,
+      });
     });
     const basemapTimer = setTimeout(() => {
       styleResolved = true;
@@ -105,18 +108,23 @@ export default function MapCanvas(props: Props) {
       return instance.queryRenderedFeatures([[x - tolerance, y - tolerance], [x + tolerance, y + tolerance]],
         { layers: layers.filter((layer) => instance.getLayer(layer)) });
     }
+    function plotHit(event: MapMouseEvent) {
+      const layers = [...plotLayers, "plot-hatch"];
+      const exact = hits(event, layers)[0];
+      return (exact ?? hits(event, layers, latest.current.overview ? 8 : 4)[0])?.properties?.id;
+    }
     instance.on("click", (event) => {
       if (latest.current.onMeasure) {
         latest.current.onMeasure([event.lngLat.lng, event.lngLat.lat]);
         return;
       }
       if (latest.current.editing || !instance.getSource("plots")) return;
-      const id = hits(event, [...plotLayers, "plot-hatch"], 4)[0]?.properties?.id;
+      const id = plotHit(event);
       if (typeof id === "string") latest.current.onSelect?.(id);
     });
     instance.on("mousemove", (event) => {
       if (latest.current.editing || latest.current.onMeasure || !instance.getSource("plots")) { popup.remove(); return; }
-      const id = hits(event, [...plotLayers, "plot-hatch"], 3)[0]?.properties?.id ?? null;
+      const id = plotHit(event) ?? null;
       if (hovered !== id) {
         state(instance, hovered, "hover", false);
         state(instance, id, "hover", true);
@@ -128,7 +136,7 @@ export default function MapCanvas(props: Props) {
         popup.setLngLat(event.lngLat).setText(`ทับ ${overlap.codeA} ↔ ${overlap.codeB} · ${quantity(overlap.squareMeters / 1600)} ไร่ (${percent(overlap.percentA)} / ${percent(overlap.percentB)})`).addTo(instance);
       } else popup.remove();
     });
-    instance.on("mouseout", () => { state(instance, hovered, "hover", false); hovered = null; popup.remove(); });
+    instance.on("mouseout", () => { state(instance, hovered, "hover", false); hovered = null; instance.getCanvas().style.cursor = ""; popup.remove(); });
     instance.on("moveend", () => {
       if (!didFit) return;
       const center = instance.getCenter();
@@ -160,9 +168,14 @@ export default function MapCanvas(props: Props) {
     (instance.getSource("plot-points") as GeoJSONSource).setData(data.dots);
     (instance.getSource("overlaps") as GeoJSONSource).setData(overlapData(overlaps ?? []));
     (instance.getSource("preview") as GeoJSONSource).setData(collection(preview?.map((geometry) => feature(geometry))));
-    state(instance, selected ?? null, "selected", true);
-    return () => { if (map.current === instance) state(instance, selected ?? null, "selected", false); };
-  }, [plots, overlaps, preview, selected, mode, styleVersion]);
+  }, [plots, overlaps, preview, mode, styleVersion]);
+
+  useEffect(() => {
+    const instance = map.current;
+    if (!instance || !selected) return;
+    state(instance, selected, "selected", true);
+    return () => { if (map.current === instance) state(instance, selected, "selected", false); };
+  }, [selected, styleVersion]);
 
   useEffect(() => {
     overlapPopup.current?.remove();

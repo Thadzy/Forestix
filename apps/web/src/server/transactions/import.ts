@@ -4,12 +4,16 @@ import { refreshDetection } from "../anomaly/service";
 import { requireRole } from "../auth/access";
 import type { Database } from "../db/client";
 import { importJobs } from "../db/schema";
+import type { TxnRow } from "../domain/data";
 import { audit, conflict, grams, invalid, mutate, ownedBy, transactionWriters, weightSql, type Mutation } from "../domain/context";
 import { RequestError } from "../http";
-import { advancePreview, insertTransaction, previewRow, transactionState } from "./service";
+import { groupBy } from "../ledger/balance";
+import { createSchema } from "./contracts";
+import { advancePreview, assertCanInsertTransaction, insertTransaction, previewRow, transactionWriteState } from "./service";
 
 const required = ["type", "seasonId", "supplierId", "occurredAt", "weightKg", "externalRef"];
 const optional = ["counterpartyId", "sourcePlotId", "lotId", "sourceLotId", "targetLotId", "vehicleId", "documentNumber", "moisturePct"];
+const chunkSize = 250;
 const csvSchema = z.object({
   filename: z.string().trim().min(1).max(255), mode: z.enum(["preview", "commit"]),
   csv: z.string().min(1), acknowledgeWarnings: z.boolean().default(false),
@@ -43,19 +47,23 @@ export async function importTransactions(db: Database, ctx: Mutation, input: unk
   const { mode, filename, csv, acknowledgeWarnings } = csvSchema.parse(input);
   requireRole(ctx.actor, transactionWriters);
   const rows = parseTransactionCsv(csv);
+  type State = Awaited<ReturnType<typeof transactionWriteState>>;
   type Plan = ReturnType<typeof previewRow>;
   type Result = { row: number; status: "VALID" | "INVALID" | "SKIPPED" | "INSERTED"; code?: string; label?: string; error?: string; warnings?: Plan["warnings"] };
   const actor = ctx.actor;
-  function planRow(state: Awaited<ReturnType<typeof transactionState>>, entry: (typeof rows)[number]) {
+  const inputs = rows.map((entry) => createSchema.safeParse({ ...entry.fields, acknowledgeWarnings }));
+  function planRow(state: State, entry: (typeof rows)[number], index: number) {
     if (entry.error) throw invalid(entry.error);
     if (intakeOnly && entry.fields?.type !== "INTAKE") throw invalid("ไฟล์รับเข้าโรงงานต้องใช้ประเภท INTAKE");
-    const plan = previewRow(state, actor, { ...entry.fields, acknowledgeWarnings });
+    const input = inputs[index];
+    if (!input.success) throw input.error;
+    const plan = previewRow(state, actor, input.data);
     if (!plan.ref) throw invalid("CSV ต้องระบุ externalRef ทุกแถว");
     if (plan.existing && !sameRecord(plan, state)) throw conflict("เลขอ้างอิงเดียวกันใช้กับธุรกรรมคนละรายการ");
     if (!plan.existing && plan.blocked) throw invalid("นโยบายระงับรายการที่เกินโควตา");
     return plan;
   }
-  function sameRecord(plan: Plan, state: Awaited<ReturnType<typeof transactionState>>) {
+  function sameRecord(plan: Plan, state: State) {
     const original = plan.existing!;
     const { row } = plan;
     const edge = state.data.edges.find((item) => item.transactionId === original.id);
@@ -77,19 +85,21 @@ export async function importTransactions(db: Database, ctx: Mutation, input: unk
   }
   function summarize(results: Result[]) {
     return {
-      total: results.length, valid: results.filter((row) => row.status === "VALID" || row.status === "INSERTED").length,
+      total: rows.length, valid: results.filter((row) => row.status === "VALID" || row.status === "INSERTED").length,
       invalid: results.filter((row) => row.status === "INVALID").length,
       warned: results.filter((row) => row.warnings?.length).length,
       skipped: results.filter((row) => row.status === "SKIPPED").length,
       errors: results.filter((row) => row.status === "INVALID"), preview: results.slice(0, 50),
     };
   }
+  const loadState = (reader: Parameters<typeof transactionWriteState>[0], start: number, end: number) =>
+    transactionWriteState(reader, actor, inputs.slice(start, end).flatMap((input) => input.success ? [input.data] : []));
   if (mode === "preview") {
-    const state = await transactionState(db, actor);
+    const state = await loadState(db, 0, rows.length);
     const now = new Date();
-    const results = rows.map((entry): Result => {
+    const results = rows.map((entry, index): Result => {
       try {
-        const plan = planRow(state, entry);
+        const plan = planRow(state, entry, index);
         if (plan.existing) return { row: entry.line, status: "SKIPPED", code: plan.existing.code };
         const { row } = plan;
         const id = "preview:" + entry.line;
@@ -118,28 +128,79 @@ export async function importTransactions(db: Database, ctx: Mutation, input: unk
     });
     return summarize(results);
   }
-  return mutate(db, ctx, transactionWriters, async (tx) => {
-    const state = await transactionState(tx, actor);
-    const results: Result[] = [];
-    const ids: string[] = [];
-    for (const entry of rows) {
+  const results: Result[] = [];
+  const ids: string[] = [];
+  const changes: TxnRow[] = [];
+  const chunkFailures: { firstRow: number; lastRow: number }[] = [];
+  const commitChunk = (start: number, end: number, useSavepoints = false) => mutate(db, ctx, transactionWriters, async (tx) => {
+    const state = await loadState(tx, start, end);
+    const completed: Result[] = [];
+    const inserted: string[] = [];
+    const affected: TxnRow[] = [];
+    for (let index = start; index < end; index++) {
+      const entry = rows[index];
+      let plan: Plan;
       try {
-        const plan = planRow(state, entry);
+        plan = planRow(state, entry, index);
         if (plan.existing) {
-          results.push({ row: entry.line, status: "SKIPPED", code: plan.existing.code });
+          completed.push({ row: entry.line, status: "SKIPPED", code: plan.existing.code });
+          affected.push(plan.existing);
           continue;
         }
-        const { transaction, warnings } = await tx.transaction((savepoint) => insertTransaction(savepoint, ctx, state, plan));
-        ids.push(transaction.id);
-        results.push({ row: entry.line, status: "INSERTED", code: transaction.code, warnings });
-      } catch (error) { results.push(errorAt(entry.line, error)); }
+        assertCanInsertTransaction(plan);
+      } catch (error) {
+        completed.push(errorAt(entry.line, error));
+        continue;
+      }
+      try {
+        const { transaction, warnings } = useSavepoints
+          ? await tx.transaction((savepoint) => insertTransaction(savepoint, ctx, state, plan))
+          : await insertTransaction(tx, ctx, state, plan);
+        inserted.push(transaction.id);
+        affected.push(transaction);
+        completed.push({ row: entry.line, status: "INSERTED", code: transaction.code, warnings });
+      } catch (error) {
+        if (!useSavepoints) throw error;
+        completed.push(errorAt(entry.line, error));
+      }
     }
-    const result = { ...summarize(results), inserted: ids.length, transactionIds: ids };
-    const [job] = await tx.insert(importJobs).values({
-      ...ownedBy(ctx), kind: "TRANSACTION_CSV", state: "COMPLETED", sourceFile: filename, summary: result,
-    }).returning();
-    await audit(tx, ctx, "IMPORT_TRANSACTIONS", "import_jobs", job.id, result);
-    if (ids.length) await refreshDetection(tx, ctx);
-    return { jobId: job.id, ...result };
+    return { completed, inserted, affected };
   });
+  for (let start = 0; start < rows.length; start += chunkSize) {
+    const end = Math.min(start + chunkSize, rows.length);
+    try {
+      const chunk = await commitChunk(start, end).catch((error: unknown) => {
+        // A policy can become effective during a write. Once the chunk rolls back, isolate such row failures.
+        if (error instanceof RequestError && (error.status === 409 || error.status === 422)) return commitChunk(start, end, true);
+        throw error;
+      });
+      results.push(...chunk.completed);
+      ids.push(...chunk.inserted);
+      changes.push(...chunk.affected);
+    } catch (error) {
+      if (error instanceof RequestError && !results.length) throw error;
+      chunkFailures.push({ firstRow: rows[start].line, lastRow: rows[end - 1].line });
+      break;
+    }
+  }
+  const result = { ...summarize(results), inserted: ids.length, transactionIds: ids, rowsDone: results.length, chunkFailures };
+  // Finish only after the whole file was processed. A later backdated row can change an earlier lot finding.
+  // Replays include matching existing rows so finalization can be retried even if everything was written.
+  try {
+    const jobId = await mutate(db, ctx, transactionWriters, async (tx) => {
+      if (!chunkFailures.length) {
+        for (const [seasonId, records] of groupBy(changes, (row) => row.seasonId)) {
+          await refreshDetection(tx, ctx, seasonId, records);
+        }
+      }
+      const [job] = await tx.insert(importJobs).values({
+        ...ownedBy(ctx), kind: "TRANSACTION_CSV", state: chunkFailures.length ? "FAILED" : "COMPLETED", sourceFile: filename, summary: result,
+      }).returning();
+      await audit(tx, ctx, "IMPORT_TRANSACTIONS", "import_jobs", job.id, result);
+      return job.id;
+    });
+    return { ...result, jobId, finalizationFailed: false };
+  } catch {
+    return { ...result, finalizationFailed: true };
+  }
 }

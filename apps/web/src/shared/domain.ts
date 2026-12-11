@@ -1,11 +1,12 @@
 import type { MultiPolygon, Polygon } from "geojson";
 
-export const roleCodes = ["ADMIN", "OFFICER", "MONITOR"] as const;
+export const roleCodes = ["ADMIN", "OFFICER", "MONITOR", "FARMER"] as const;
 export type Role = (typeof roleCodes)[number];
 export const roleLabels: Record<Role, string> = {
   ADMIN: "ผู้ดูแลระบบ",
   OFFICER: "เจ้าหน้าที่ตรวจสอบ",
   MONITOR: "ผู้ติดตาม",
+  FARMER: "เกษตรกร",
 };
 
 export const anomalyTypes = [
@@ -28,6 +29,7 @@ export const demoAccounts = [
   { role: "OFFICER", account: "officer1", name: roleLabels.OFFICER + " 1" },
   { role: "OFFICER", account: "officer2", name: roleLabels.OFFICER + " 2" },
   { role: "MONITOR", account: "monitor", name: roleLabels.MONITOR },
+  { role: "FARMER", account: "farmer", name: "เกษตรกรสาธิต" },
 ] as const;
 
 export const demoEmail = (account: string) => account + "@demo.woodsense.test";

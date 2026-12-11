@@ -116,3 +116,17 @@ Applied _codex_out/unslop-plan.md on main: page subtitles removed (U3), dialog/d
 - A-12 (e60ced3, Codex A): R06 bangkokDate for ledger + purchases, R07 grams > 0 after conversion, R08 import preview uses commit duplicate rule, R10 validation compares run findings with ground truth, R14 migration 0008 stock_ledger append-only trigger. 9 new tests fail on base (Codex).
 - Claude gate: B-11 in its worktree (typecheck, lint, 167/167, validate 112/0/0 ×2, audit 0, e2e 15/15). Combined main 565b916 in ../WoodSense-rc2 (npm ci): typecheck ok, lint ok, 176/176, build 43/43, migrate + seed ok, validate PASS both seeds 112/0/0, npm audit 0, e2e 15/15.
 - Not done from R-AST: R12 shared login rate limit, R13 composite FKs, R16/R17 import performance, R18 image decode check.
+
+## G-A14 + G-B12 review (2026-12-10) — PASS
+- A-14 (feb1404): R12 login rate limit in Postgres (`rate_limit_buckets`, 10/IP/60 s + 10 failed/account/15 min, hashed keys), R13 composite `(id, organization_id)` FKs ×99, cross-org rows before migrate = 0. Migrations 0009 + 0010. Tests 5 new (fail-before 0/5).
+- B-12 (a317bea, de5af33, rebased on A-14): R17 ID-scoped validate + scoped detection (1 txn: 48→39 queries, lock 223→104 ms), R16 CSV commit per 250 rows with progress + idempotent retry (5,000 rows: max lock 74.3→2.9 s), R18 sharp decode check, 40 MP cap, EXIF/GPS stripped (new photos only), E2E_PORT.
+- Gate on de5af33 (tree = main bfd04c6): typecheck, lint, test 187/187, validate 112/0/0 ×2, audit 0, build 4 bundles, e2e 15/15 (port 3101). Claude re-ran typecheck + test 187/187 on main.
+- Known: per-account lockout lets anyone lock the shared demo account for 15 min with 10 wrong passwords. Unverified: migration 0010 (99 FK swaps) on Neon; sharp linux runtime on Vercel.
+
+## G-A16 (Claude-implemented, 2026-12-12) — PASS
+- A-16 done by Claude (Firm: "ทำต่อจนเสร็จเลยไม่ต้องรอ Codex"): d4fce1d + 228a07e, merged main 0cf099b.
+- Rule: `plots.review_eligibility` = field-review result; `procurement_eligibility` = PENDING_REVIEW ("รอเอกสารสิทธิ์") until one land document is VERIFIED (migration 0012, backfill). Verify/reject re-syncs eligibility, audit `UPDATE_PLOT_ELIGIBILITY`, quotas (delta 0). Detection unaffected (uses INELIGIBLE + cap only).
+- Settings > บัญชีเกษตรกร (ADMIN only): create 1 account per farmer, 12-char temp password shown once (hash only, not in audit), disable/enable + reset revoke sessions.
+- /farm: eligibility chip + reason, map fits own plots. Seed v6: VERIFIED demo title per eligible plot, 2 plots left PENDING (fewest sales); seed counts now report review-based eligibility + `awaitingTitlePlots: 2`.
+- Gate on d4fce1d: typecheck, lint, test 283/283, validate 112/0/0 ×2, audit 0, build ok, e2e 26/26 (port 3110). UI checked locally: farmer-accounts tab + one-time password dialog, /farm.
+- Not covered by a test: review `finish()` path closing a case as ELIGIBLE on a plot without a title (covered by unit `effectiveEligibility` + code review only).

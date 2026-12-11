@@ -21,7 +21,7 @@ export function SectionHeader({ title, children }: { title: React.ReactNode; chi
 }
 
 export function KeyValues({ rows }: { rows: readonly (readonly [React.ReactNode, React.ReactNode])[] }) {
-  return <dl className="key-values">{rows.map(([label, value], i) => <div key={i}><dt>{label}</dt><dd>{value ?? "—"}</dd></div>)}</dl>;
+  return <dl className="key-values">{rows.map(([label, value], i) => <div key={i}><dt>{label}</dt><dd>{value ?? "–"}</dd></div>)}</dl>;
 }
 
 export function KpiStrip({ items }: { items: { label: string; value: string; unit: string; href: string; kind?: StatusKind; status?: string; emphasis?: boolean }[] }) {
@@ -32,7 +32,7 @@ export function KpiStrip({ items }: { items: { label: string; value: string; uni
 }
 
 export function QuotaBar({ value, compact = false }: { value?: number | null; compact?: boolean }) {
-  if (value == null) return <span className="muted">{compact ? "—" : "ยังไม่มีโควตาอนุมัติ"}</span>;
+  if (value == null) return <span className="muted">{compact ? "–" : "ยังไม่มีโควตาอนุมัติ"}</span>;
   const tone = value > 100 ? "red" : value >= 90 ? "amber" : "green";
   return <div className={compact ? "quota-meter compact" : "quota-meter"} data-tone={tone}>
     <div className="quota-track" aria-hidden="true"><span style={{ width: Math.min(100, Math.max(0, value)) + "%" }} />{!compact && <i />}</div>

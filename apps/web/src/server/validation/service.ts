@@ -1,11 +1,10 @@
-import { roleCodes } from "../../shared/domain";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, isNotNull, lte, ne } from "drizzle-orm";
 import { z } from "zod";
 import { anomalyTypes } from "../../shared/domain";
 import { detect, findingKey, type AnomalyType } from "../anomaly/detectors";
-import { orgScope, requireRole, type SessionUser } from "../auth/access";
+import { orgScope, requireRole, staffRoles, type SessionUser } from "../auth/access";
 import { repoRoot, type Database } from "../db/client";
 import { groundTruthLabels, systemSettings, validationRuns } from "../db/schema";
 import { audit, mutate, ownedBy, type Mutation, type Reader } from "../domain/context";
@@ -98,7 +97,7 @@ export function storeValidationPair(db: Database, ctx: Mutation, pair: [Validati
   });
 }
 
-export const validationReaders = roleCodes;
+export const validationReaders = staffRoles;
 export async function latestValidation(db: Reader, actor: SessionUser) {
   requireRole(actor, validationReaders);
   const [run] = await db.select().from(validationRuns).where(orgScope(validationRuns.organizationId, actor))

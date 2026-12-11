@@ -1,5 +1,5 @@
 import Papa from "papaparse";
-import { requireUser } from "@/server/auth/access";
+import { requireStaff } from "@/server/auth/access";
 import { requestUser } from "@/server/auth/request";
 import { database } from "@/server/db/client";
 import { activeSeason } from "@/server/domain/season";
@@ -9,7 +9,7 @@ import { overviewData } from "@/server/plots/monitoring";
 
 export async function GET(request: Request) {
   try {
-    const actor = requireUser(await requestUser());
+    const actor = requireStaff(await requestUser());
     const db = database();
     const { season, view, ...filters } = Object.fromEntries(new URL(request.url).searchParams);
     const current = await activeSeason(db, actor, season);

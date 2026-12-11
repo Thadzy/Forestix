@@ -21,10 +21,10 @@ export type Column<T> = {
   key: string; label: string; cell: (row: T) => ReactNode; numeric?: boolean; priority?: boolean; sort?: string; sorted?: "ascending" | "descending";
 };
 
-export function OpsTable<T>({ rows, columns, label, empty, manageColumns = false, rowHref }: {
-  rows: T[]; columns: Column<T>[]; label: string; empty?: string; manageColumns?: boolean; rowHref?: (row: T) => string;
+export function OpsTable<T>({ rows, columns, label, empty, manageColumns = false, initialVisibility, rowHref }: {
+  rows: T[]; columns: Column<T>[]; label: string; empty?: string; manageColumns?: boolean; initialVisibility?: Record<string, boolean>; rowHref?: (row: T) => string;
 }) {
-  const [columnVisibility, setColumnVisibility] = useState<Record<string, boolean>>({});
+  const [columnVisibility, setColumnVisibility] = useState<Record<string, boolean>>(initialVisibility ?? {});
   const defs: ColumnDef<T>[] = columns.map((col) => ({
     id: col.key, header: () => col.label, cell: ({ row }) => col.cell(row.original),
   }));

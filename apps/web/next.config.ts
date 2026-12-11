@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import type { NextConfig } from "next";
+import { legacyPages } from "./src/shared/navigation";
 
 function releaseVersion() {
   const sha = process.env.APP_RELEASE_SHA?.trim() || process.env.VERCEL_GIT_COMMIT_SHA?.trim();
@@ -37,9 +38,19 @@ const config: NextConfig = {
   outputFileTracingIncludes: { "/api/jobs/**": ["../../fixtures/forestix/predictions.json"], "/api/health": ["../../fixtures/forestix/predictions.json"] },
   experimental: { authInterrupts: true, cpus: 2 },
   env: { WOODSENSE_VERSION: releaseVersion() },
+  async redirects() {
+    return [
+      { source: "/review/:id", destination: "/cases/:id", permanent: false },
+      ...["balance", "alerts"].map((view) => ({
+        source: "/quota", has: [{ type: "query" as const, key: "tab", value: view }],
+        destination: "/purchasing?tab=quota&view=" + view, permanent: false,
+      })),
+      ...Object.entries(legacyPages).map(([source, destination]) => ({ source, destination, permanent: false })),
+    ];
+  },
   async headers() {
     return [{
-      source: "/((?!api/evidence/).*)",
+      source: "/((?!api/(?:evidence|land-documents)/).*)",
       headers: [{ key: "Content-Security-Policy", value: csp }],
     }, {
       source: "/:path*",

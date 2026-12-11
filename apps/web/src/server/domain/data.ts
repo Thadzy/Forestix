@@ -1,19 +1,29 @@
-import { and, desc, eq, exists, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, desc, eq, exists, inArray, isNotNull, type SQLWrapper, sql } from "drizzle-orm";
 import { landReviewTypes } from "../../shared/review";
 import { orgScope, type SessionUser } from "../auth/access";
 import * as s from "../db/schema";
 import type { Reader } from "./context";
 
-export async function registry(db: Reader, actor: SessionUser) {
+type RegistryScope = {
+  plotIds: string[]; seasonIds: string[]; supplierIds?: string[]; vehicleIds?: string[];
+  validationOnly?: boolean;
+};
+
+export async function registry(db: Reader, actor: SessionUser, scope?: RegistryScope) {
+  const byId = (column: SQLWrapper, ids?: string[]) => scope ? inArray(column, ids ?? []) : undefined;
+  const plotFilter = byId(s.plots.id, scope?.plotIds);
   const [plots, farmers, versions, geometryVersions, models, jobs, seasons, suppliers, vehicles] = await Promise.all([
-    db.select().from(s.plots).where(orgScope(s.plots.organizationId, actor)),
-    db.select().from(s.farmers).where(orgScope(s.farmers.organizationId, actor)),
-    db.selectDistinctOn([s.plotVersions.plotId], {
+    db.select().from(s.plots).where(and(orgScope(s.plots.organizationId, actor), plotFilter)),
+    db.select().from(s.farmers).where(and(orgScope(s.farmers.organizationId, actor), scope
+      ? inArray(s.farmers.id, db.select({ id: s.plots.farmerId }).from(s.plots)
+        .where(and(orgScope(s.plots.organizationId, actor), plotFilter))) : undefined)),
+    scope ? [] : db.selectDistinctOn([s.plotVersions.plotId], {
       plotId: s.plotVersions.plotId, version: s.plotVersions.version,
     }).from(s.plotVersions).where(orgScope(s.plotVersions.organizationId, actor))
       .orderBy(s.plotVersions.plotId, desc(s.plotVersions.version)),
-    db.selectDistinctOn([s.plotVersions.plotId], { plotId: s.plotVersions.plotId, createdAt: s.plotVersions.createdAt })
+    scope?.validationOnly ? [] : db.selectDistinctOn([s.plotVersions.plotId], { plotId: s.plotVersions.plotId, createdAt: s.plotVersions.createdAt })
       .from(s.plotVersions).where(and(orgScope(s.plotVersions.organizationId, actor),
+        byId(s.plotVersions.plotId, scope?.plotIds),
         sql`${s.plotVersions.attributes}->>'geometryChanged' is distinct from 'false'`))
       .orderBy(s.plotVersions.plotId, desc(s.plotVersions.version)),
     db.selectDistinctOn([s.mlAnalysisResults.plotId], {
@@ -31,16 +41,18 @@ export async function registry(db: Reader, actor: SessionUser) {
       )})`,
     }).from(s.mlAnalysisResults)
       .leftJoin(s.analysisJobs, and(eq(s.analysisJobs.id, s.mlAnalysisResults.jobId), orgScope(s.analysisJobs.organizationId, actor)))
-      .where(orgScope(s.mlAnalysisResults.organizationId, actor))
+      .where(and(orgScope(s.mlAnalysisResults.organizationId, actor), byId(s.mlAnalysisResults.plotId, scope?.plotIds)))
       .orderBy(s.mlAnalysisResults.plotId, desc(s.mlAnalysisResults.analyzedAt), desc(s.mlAnalysisResults.createdAt), desc(s.mlAnalysisResults.id)),
-    db.selectDistinctOn([s.analysisJobs.plotId], {
+    scope?.validationOnly ? [] : db.selectDistinctOn([s.analysisJobs.plotId], {
       plotId: s.analysisJobs.plotId, id: s.analysisJobs.id, state: s.analysisJobs.state, outcome: s.analysisJobs.outcome,
-    }).from(s.analysisJobs).where(and(orgScope(s.analysisJobs.organizationId, actor),
+    }).from(s.analysisJobs).where(and(orgScope(s.analysisJobs.organizationId, actor), byId(s.analysisJobs.plotId, scope?.plotIds),
       inArray(s.analysisJobs.state, ["COMPLETED", "FAILED"])))
       .orderBy(s.analysisJobs.plotId, desc(s.analysisJobs.createdAt), desc(s.analysisJobs.id)),
-    db.select().from(s.cropSeasons).where(orgScope(s.cropSeasons.organizationId, actor)),
-    db.select().from(s.suppliers).where(orgScope(s.suppliers.organizationId, actor)),
-    db.select().from(s.vehicles).where(orgScope(s.vehicles.organizationId, actor)),
+    db.select().from(s.cropSeasons).where(and(orgScope(s.cropSeasons.organizationId, actor), byId(s.cropSeasons.id, scope?.seasonIds))),
+    scope && !scope.supplierIds?.length ? [] : db.select().from(s.suppliers)
+      .where(and(orgScope(s.suppliers.organizationId, actor), byId(s.suppliers.id, scope?.supplierIds))),
+    scope && !scope.vehicleIds?.length ? [] : db.select().from(s.vehicles)
+      .where(and(orgScope(s.vehicles.organizationId, actor), byId(s.vehicles.id, scope?.vehicleIds))),
   ]);
   const farmerById = indexById(farmers);
   const modelByPlot = new Map(models.map((row) => [row.plotId, row]));
@@ -65,14 +77,20 @@ export type Registry = Awaited<ReturnType<typeof registry>>;
 export type RegistryPlot = Registry["plots"][number];
 export const indexById = <T extends { id: string }>(rows: readonly T[]) => new Map(rows.map((row) => [row.id, row]));
 
-export async function commerce(db: Reader, actor: SessionUser, seasonId?: string) {
+export async function commerce(db: Reader, actor: SessionUser, seasonId?: string, includeIntakes = true) {
+  const seasonLots = seasonId ? db.select({ id: s.lots.id }).from(s.lots).where(and(
+    orgScope(s.lots.organizationId, actor), eq(s.lots.seasonId, seasonId),
+  )) : undefined;
   const [transactions, lots, edges, intakes, ledger, quotas] = await Promise.all([
     db.select().from(s.transactions).where(and(orgScope(s.transactions.organizationId, actor),
       seasonId ? eq(s.transactions.seasonId, seasonId) : undefined)),
     db.select().from(s.lots).where(and(orgScope(s.lots.organizationId, actor),
       seasonId ? eq(s.lots.seasonId, seasonId) : undefined)),
-    db.select().from(s.lotTransfers).where(orgScope(s.lotTransfers.organizationId, actor)),
-    db.select().from(s.factoryIntakes).where(orgScope(s.factoryIntakes.organizationId, actor)),
+    db.select().from(s.lotTransfers).where(and(orgScope(s.lotTransfers.organizationId, actor),
+      seasonLots && inArray(s.lotTransfers.parentLotId, seasonLots),
+      seasonLots && inArray(s.lotTransfers.childLotId, seasonLots))),
+    includeIntakes ? db.select().from(s.factoryIntakes).where(and(orgScope(s.factoryIntakes.organizationId, actor),
+      seasonLots && inArray(s.factoryIntakes.lotId, seasonLots))) : [],
     db.select().from(s.stockLedger).where(and(orgScope(s.stockLedger.organizationId, actor),
       seasonId ? eq(s.stockLedger.seasonId, seasonId) : undefined)),
     db.select().from(s.yieldQuotas).where(and(orgScope(s.yieldQuotas.organizationId, actor),

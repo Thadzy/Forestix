@@ -17,7 +17,7 @@ async function adapterHealth() {
 
 export async function GET() {
   const [db, adapter] = await Promise.all([
-    Promise.resolve().then(() => database().execute(sql`select 1`)).then(() => "ok", () => "error"),
+    Promise.resolve().then(async () => { await database().execute(sql`select 1`); }).then(() => "ok", () => "error"),
     adapterHealth(),
   ]);
   const status = db === "error" ? "error" : adapter.health.ok ? "ok" : "degraded";

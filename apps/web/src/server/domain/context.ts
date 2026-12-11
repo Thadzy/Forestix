@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import type { Role } from "../../shared/domain";
 import { writeAudit } from "../audit/write";
-import { hasRole, operatorRoles, requireRole, type SessionUser } from "../auth/access";
+import { hasRole, operatorRoles, requireWriteRole, type SessionUser } from "../auth/access";
 import { transact, type Database, type Transaction } from "../db/client";
 import { organizations } from "../db/schema";
 import { RequestError } from "../http";
@@ -20,7 +20,7 @@ export async function lockOrganization(tx: Transaction, actor: SessionUser) {
 }
 
 export async function mutate<T>(db: Database, ctx: Mutation, roles: readonly Role[], run: (tx: Transaction) => Promise<T>) {
-  requireRole(ctx.actor, roles);
+  requireWriteRole(ctx.actor, roles);
   return transact(db, async (tx) => {
     // One order for plot, document, ledger and case changes, including concurrent imports.
     await lockOrganization(tx, ctx.actor);

@@ -56,12 +56,12 @@ export function ReviewAlerts({ userId, season }: { userId: string; season: strin
       {error ? <p role="alert">{error}</p> : !data ? <p role="status">กำลังโหลดแจ้งเตือน</p> : data.items.length ?
         <ul className="linked-cases review-alerts">
           {data.items.map((item) => <li key={item.id}>
-            <Link className="work-link" href={url("/review/" + item.id, { season })} onClick={close}>
-              {item.kind === "SENTINEL" ? "Sentinel-2 พบการเปลี่ยนแปลง" : "ความเสี่ยงแดง"} · {item.plotCode ?? item.code.slice(0, 13)}
+            <Link className="work-link" href={url("/cases/" + item.id, { season })} onClick={close}>
+              {item.kind === "SENTINEL" ? "Sentinel-2 พบการเปลี่ยนแปลง" : "ความเสี่ยงแดง"} · {item.plotCode ?? item.code}
             </Link>
             <time className="muted mono">{dateTime(item.at)}</time>
           </li>)}
-          {data.count > data.items.length && <li><Link className="work-link" href={url("/review", { season })} onClick={close}>ดูคิวตรวจสอบ</Link></li>}
+          {data.count > data.items.length && <li><Link className="work-link" href={url("/cases", { season })} onClick={close}>ดูเคสตรวจสอบ</Link></li>}
         </ul> : <p className="muted">ยังไม่มีแจ้งเตือนใหม่</p>}
     </OpsDialog>
   </>;

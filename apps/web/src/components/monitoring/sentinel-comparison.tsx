@@ -1,5 +1,7 @@
 "use client";
 
+import { dateMonth, dateOnly } from "@/shared/dates";
+
 import { Images, RefreshCw } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
@@ -24,12 +26,12 @@ function SceneImage({ label, scene, grid, endpoint, changePath }: {
   const title = failed ? "โหลดไฟล์ภาพไม่ได้" : scene.reason && emptyTitles[scene.reason];
 
   return <figure className="sentinel-scene">
-    <div className="sentinel-period"><strong>{label}</strong><code>{scene.month}</code></div>
+    <div className="sentinel-period"><strong>{label}</strong><time dateTime={scene.month}>{dateMonth(scene.month)}</time></div>
     {title ? <EmptyState icon={Images} title={title}
       body={scene.reason === "no_scene" ? "ไม่พบฉากภาพในแค็ตตาล็อกสำหรับแปลงและเดือนนี้" : undefined} /> : <>
       <div className="sentinel-raster" style={{ width: "min(100%, " + 300 * grid.width / grid.height + "px)" }}>
         {/* eslint-disable-next-line @next/next/no-img-element -- authenticated, bounded PNG already at the source grid size */}
-        <img src={endpoint + "/" + scene.imageId} alt={"ภาพ Sentinel-2 ของแปลง · " + label + " · " + scene.date}
+        <img src={endpoint + "/" + scene.imageId} alt={"ภาพ Sentinel-2 ของแปลง " + label + " " + dateOnly(scene.date)}
           width={grid.width} height={grid.height} onError={() => setFailed(true)} />
         <svg viewBox={"0 0 " + grid.width + " " + grid.height} aria-hidden="true">
           <defs><clipPath id={clip}><path d={grid.outline} clipRule="evenodd" /></clipPath></defs>
@@ -37,7 +39,7 @@ function SceneImage({ label, scene, grid, endpoint, changePath }: {
           <path className="sentinel-outline" d={grid.outline} vectorEffect="non-scaling-stroke" />
         </svg>
       </div>
-      <figcaption>Sentinel-2 L2A · Microsoft Planetary Computer · <time dateTime={scene.date}>{scene.date}</time> · <span>เมฆทั้งฉาก {percent(scene.cloud)}</span></figcaption>
+      <figcaption>Sentinel-2 L2A · Microsoft Planetary Computer · <time dateTime={scene.date}>{dateOnly(scene.date)}</time> · <span>เมฆทั้งฉาก {percent(scene.cloud)}</span></figcaption>
     </>}
   </figure>;
 }
@@ -97,7 +99,7 @@ export function SentinelComparison({ id, seasonId, canRefresh, allowRequest = tr
   const change = data?.change;
   const reason = data && change && hasReviewableChange(change) && data.before.date && data.after.date
     ? "NDVI ลดลง ≥ " + threshold.toFixed(2) + " ใน " + percent(change.changedPercent) + " ของพื้นที่แปลง · " +
-      data.before.date + " ถึง " + data.after.date + " · ประเมินได้ " + percent(change.coveragePercent) : undefined;
+      dateOnly(data.before.date) + " ถึง " + dateOnly(data.after.date) + " · ประเมินได้ " + percent(change.coveragePercent) : undefined;
 
   return <div className="sentinel-comparison" aria-busy={pending}>
     <form ref={form} className="sentinel-controls" onSubmit={(event) => start("GET", event)}>

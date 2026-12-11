@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { requireUser } from "@/server/auth/access";
+import { requireStaff } from "@/server/auth/access";
 import { requestUser } from "@/server/auth/request";
 import { database } from "@/server/db/client";
 import { missing } from "@/server/domain/context";
@@ -10,7 +10,7 @@ import { imageryPlot } from "@/server/imagery/service";
 
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string; imageId: string }> }) {
   try {
-    const [actor, { id, imageId }] = await Promise.all([requestUser().then(requireUser), params]);
+    const [actor, { id, imageId }] = await Promise.all([requestUser().then(requireStaff), params]);
     const db = database();
     const plot = await imageryPlot(db, actor, id);
     const png = await cachedImage(db, id, cacheKey(plot.geometry), z.uuid().parse(imageId));

@@ -64,6 +64,34 @@
       "when": 1796833450003,
       "tag": "0008_stock_ledger_append_only",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796859359949,
+      "tag": "0009_login_rate_limit",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796859399844,
+      "tag": "0010_organization_foreign_keys",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797004010363,
+      "tag": "0011_farmer_land_documents",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797009481586,
+      "tag": "0012_plot_review_eligibility",
+      "breakpoints": true
     }
   ]
 }

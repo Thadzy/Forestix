@@ -18,8 +18,8 @@ test.describe("local write authorization", () => {
   test("MONITOR receives role-based 403 for policy and field visit POSTs", async ({ page, useAccount }) => {
     await useAccount("monitor");
     const path = await (await editableCases(page)).first().getAttribute("href");
-    const casePath = new URL(path!, baseURL).pathname;
-    for (const endpoint of ["/api/settings/policy", `/api${casePath}/visits`]) {
+    const caseId = new URL(path!, baseURL).pathname.split("/").at(-1);
+    for (const endpoint of ["/api/settings/policy", "/api/review/" + caseId + "/visits"]) {
       const response = await page.request.post(endpoint, {
         headers: { Origin: baseURL, "Sec-Fetch-Site": "same-origin" },
         data: {},

@@ -32,3 +32,5 @@ export const reviewStatusLabels: Record<(typeof reviewStatuses)[number], string>
 };
 export const riskColours = { LOW: "เขียว", MEDIUM: "เหลือง", HIGH: "แดง", INSUFFICIENT_DATA: "ข้อมูลไม่พอ" } as const;
 export const reviewAgeDays = 7;
+
+export const caseSeverityLabels = { CRITICAL: "วิกฤต", HIGH: "สูง", MEDIUM: "ปานกลาง", LOW: "ต่ำ" } as const;

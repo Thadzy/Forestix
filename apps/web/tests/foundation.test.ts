@@ -34,10 +34,10 @@ describe("PGlite foundation", () => {
   it("idempotently seeds the same counts, data provenance and distinct ground truth", async () => {
     expect(await seedDatabase(db, password)).toEqual(seeded);
     expect(seeded).toMatchObject({
-      organizations: 1, users: 4, seasons: 3, plots: 200, forestixPlots: 93, syntheticPlots: 107,
+      organizations: 1, users: 5, seasons: 3, plots: 200, forestixPlots: 93, syntheticPlots: 107,
       farmers: 120, collectors: 12, aggregatorsAndSilos: 4, factories: 1, vehicles: 15, transactions: 1000,
       evidenceFiles: 93, syntheticAnomalyLabels: 112, mlReferenceLabels: 93,
-      purchases: 840, eligiblePurchases: 672,
+      purchases: 840, eligiblePurchases: 672, awaitingTitlePlots: 2,
     });
     expect(seeded.eligibleGreenPlots / seeded.greenPlots).toBeCloseTo(0.6, 2);
     const [truth] = await db.select().from(groundTruthLabels)
@@ -80,6 +80,7 @@ describe("PGlite foundation", () => {
     const token = await signIn(db, { email, password }, "auth-test");
     const user = await userFromToken(token, db);
     expect(user?.roles).toEqual([role]);
+    expect(user?.farmerId).toBe(role === "FARMER" ? seedUuid("farmer:0") : null);
     await signOut(db, user!, "auth-test");
     expect(await userFromToken(token, db)).toBeNull();
     const entries = await db.select().from(auditLogs).where(eq(auditLogs.entityId, user!.sessionId));

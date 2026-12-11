@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { uploadLimit } from "@/shared/operations";
-import { roleCodes, type Role } from "../../shared/domain";
-import { requireRole, type SessionUser } from "../auth/access";
+import type { Role } from "../../shared/domain";
+import { requireStaff, requireWriteRole, type SessionUser } from "../auth/access";
 import { requestUser } from "../auth/request";
 import { limit } from "../auth/rate-limit";
 import { database, type Database } from "../db/client";
@@ -46,7 +46,7 @@ export async function readJson(request: Request) {
 export async function domainRead(request: Request,
   handler: (db: Database, actor: SessionUser, query: Record<string, string>) => Promise<unknown>) {
   try {
-    const actor = requireRole(await requestUser(), roleCodes);
+    const actor = requireStaff(await requestUser());
     const query = Object.fromEntries(new URL(request.url).searchParams);
     return Response.json(await handler(database(), actor, query), { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) { return apiError(error); }
@@ -57,7 +57,7 @@ export async function domainWrite(request: Request, roles: readonly Role[],
   options: { status?: number; upload?: boolean; multipart?: boolean; multipartLimit?: number } = {}) {
   try {
     verifyOrigin(request);
-    const actor = requireRole(await requestUser(), roles);
+    const actor = requireWriteRole(await requestUser(), roles);
     limit("mutation:" + actor.id, 120);
     const input = options.multipart ? await readMultipart(request, options.multipartLimit ?? bodyLimit) : await readJson(request);
     if (options.upload) limit("import:" + actor.id, 10, 60 * 60_000);

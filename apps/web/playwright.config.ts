@@ -1,5 +1,9 @@
 import { defineConfig } from "@playwright/test";
-import { baseURL, managedLocal, viewport } from "./e2e/target";
+import { baseURL, freshDataDir, localDataDir, localPort, managedLocal, viewport } from "./e2e/target";
+
+// Playwright's failure snapshots can expose password input values.
+process.env.PLAYWRIGHT_NO_COPY_PROMPT = "1";
+const seed = freshDataDir ? "npm run db:migrate && npm run db:seed" : "npm run db:seed -- --reset";
 
 export default defineConfig({
   testDir: "./e2e",
@@ -13,14 +17,13 @@ export default defineConfig({
     actionTimeout: 15_000, navigationTimeout: 60_000,
   },
   webServer: managedLocal ? {
-    // db:seed --reset runs the repository reset and migrations before seeding.
-    command: "npm run db:seed -- --reset && npm exec -- tsx e2e/seed.ts && npm exec -- next dev --hostname 127.0.0.1 --port 3100",
+    command: `${seed} && npm exec -- tsx e2e/seed.ts && npm exec -- next dev --hostname 127.0.0.1 --port ${localPort}`,
     url: baseURL + "/login",
     reuseExistingServer: false,
     timeout: 240_000,
     env: {
       DATABASE_URL: "",
-      PGLITE_DATA_DIR: ".data/e2e",
+      PGLITE_DATA_DIR: localDataDir,
       APP_BASE_URL: baseURL,
       FORESTIX_MODE: "OFFLINE",
       DEMO_SHOW_PASSWORD: "false",

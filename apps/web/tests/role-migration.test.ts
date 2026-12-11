@@ -35,9 +35,12 @@ it("maps populated legacy role assignments and retains the history of merged ass
     await apply(journal.entries.find(({ idx }) => idx === 5)!.tag);
     expect((await db.select().from(roles)).map(({ code }) => code).sort()).toEqual(["ADMIN", "MONITOR", "OFFICER"]);
     expect((await db.select().from(userRoles)).map(({ role }) => role).sort()).toEqual(["ADMIN", "MONITOR", "OFFICER"]);
-    expect((await db.select().from(users)).map(({ id }) => id)).toEqual([user.id]);
+    expect(await db.select({ id: users.id }).from(users)).toEqual([{ id: user.id }]);
     const audit = await db.select().from(auditLogs).where(eq(auditLogs.action, "MAP_LEGACY_ROLE"));
     expect(audit.map(({ before }) => (before as { role: string }).role).sort())
       .toEqual(["AGGREGATOR", "COLLECTOR", "COMPLIANCE_OFFICER", "FACTORY", "REVIEWER", "VIEWER"]);
+    for (const migration of journal.entries.filter(({ idx }) => idx > 5)) await apply(migration.tag);
+    expect(await db.select({ id: users.id, farmerId: users.farmerId }).from(users)).toEqual([{ id: user.id, farmerId: null }]);
+    expect((await db.select().from(userRoles)).map(({ role }) => role).sort()).toEqual(["ADMIN", "MONITOR", "OFFICER"]);
   } finally { await connection.close(); }
 });

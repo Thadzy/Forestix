@@ -29,6 +29,18 @@ import * as validation from "../app/api/validation/route";
 import * as reviewCase from "../app/api/review/[id]/route";
 import * as fieldVisit from "../app/api/review/[id]/visits/route";
 import * as feedback from "../app/api/review/feedback/route";
+import * as search from "../app/api/search/route";
+import * as monitoringExport from "../app/api/monitoring/export/route";
+import * as transactionExport from "../app/api/transactions/export/route";
+import * as seasonReport from "../app/api/reports/season/route";
+import * as imagery from "../app/api/plots/[id]/imagery/route";
+import * as imageryFile from "../app/api/plots/[id]/imagery/[imageId]/route";
+import * as panel from "../app/api/plots/[id]/panel/route";
+import * as evidence from "../app/api/evidence/[id]/route";
+import * as photo from "../app/api/review/photos/[id]/route";
+import * as quota from "../app/api/quota/route";
+import * as trace from "../app/api/trace/route";
+import { sendBackCase } from "@/server/review/actions";
 import * as policy from "../app/api/settings/policy/route";
 import { migrateDatabase } from "../../../database/migrate";
 
@@ -39,8 +51,12 @@ vi.mock("@/server/db/client", async (original) => ({
 }));
 
 const connection = createDatabase({ url: "", dataDir: "memory://" });
-const ctx = { params: Promise.resolve({ id: "invalid", entity: "suppliers" }) };
+const ctx = { params: Promise.resolve({ id: "invalid", entity: "suppliers", imageId: "invalid" }) };
 const origin = "http://localhost:3100";
+const restricted = {
+  id: "farmer", organizationId: "test", name: "Farmer", supplierId: null, sessionId: "",
+  roles: ["FARMER", "ADMIN", "OFFICER"],
+} satisfies SessionUser;
 const routes = [
   ["PATCH", "/api/anomalies/id", anomaly.PATCH],
   ["POST", "/api/anomalies/run", detection.POST],
@@ -56,6 +72,7 @@ const routes = [
   ["POST", "/api/plots", plots.POST],
   ["POST", "/api/plots/import", plotImport.POST],
   ["POST", "/api/plots/overlap", overlap.POST],
+  ["POST", "/api/plots/id/imagery", imagery.POST],
   ["POST", "/api/plots/review", review.POST],
   ["POST", "/api/transactions/id/approve", adjustments.POST],
   ["POST", "/api/transactions/id/corrections", corrections.POST],
@@ -108,9 +125,37 @@ describe.each(roleCodes)("%s route permissions", (role) => {
       method, headers: { origin, "content-type": "application/json" },
       body: '{',
     }), ctx);
-    const denied = role === "MONITOR" || (path === "/api/validation" || path === "/api/settings/policy") && role !== "ADMIN";
+    const denied = role === "MONITOR" || role === "FARMER" || (path === "/api/validation" || path === "/api/settings/policy") && role !== "ADMIN";
     expect(response.status).toBe(denied ? 403 : path === "/api/data/forestix" || path.endsWith("/visits") ? 415 : 400);
   });
+});
+
+it.each(routes)("FARMER takes precedence over staff access on %s %s", async (method, path, handler) => {
+  vi.mocked(requestUser).mockResolvedValue(restricted);
+  const response = await handler(new Request(origin + path, { method, body: "not json" }), ctx);
+  expect(response.status).toBe(403);
+});
+
+it.each([
+  plots.GET, plot.GET, panel.GET, data.GET, quota.GET, transactions.GET, trace.GET, validation.GET, jobs.GET, job.GET,
+  search.GET, monitoringExport.GET, transactionExport.GET, seasonReport.GET, evidence.GET, imagery.GET, imageryFile.GET, photo.GET,
+])("FARMER cannot read a staff API %#", async (handler) => {
+  vi.mocked(requestUser).mockResolvedValue(restricted);
+  expect((await handler(new Request(origin + "/api/staff"), ctx)).status).toBe(403);
+});
+
+it("the case server action rejects a farmer session with the HTTP 403 interrupt", async () => {
+  vi.stubEnv("__NEXT_EXPERIMENTAL_AUTH_INTERRUPTS", "true");
+  vi.mocked(requestUser).mockResolvedValue(restricted);
+  await expect(sendBackCase("invalid", "reason")).rejects.toMatchObject({ digest: "NEXT_HTTP_ERROR_FALLBACK;403" });
+});
+
+it("FARMER cannot use the machine job endpoint with a bearer token", async () => {
+  vi.stubEnv("CRON_SECRET", "cron-test-secret");
+  vi.mocked(requestUser).mockResolvedValue(restricted);
+  expect((await tick.POST(new Request(origin + "/api/jobs/tick", {
+    method: "POST", headers: { authorization: "Bearer cron-test-secret" },
+  }))).status).toBe(403);
 });
 
 it("MONITOR cannot export the organization model feedback", async () => {

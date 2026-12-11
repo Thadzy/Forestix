@@ -126,7 +126,7 @@ export function UploadForm({ close, showGeometries, onImport }: {
         {preview.outsideNan > 0 && <p className="work-warning">{outsideNanWarning} · {quantity(preview.outsideNan, 0)} แปลง</p>}
         <div className="inline-table"><table><thead><tr><th>แถว</th><th>Plot ID</th><th>ผลตรวจ</th></tr></thead><tbody>
           {[...preview.preview, ...preview.errors.filter(({ row }) => row > preview.preview.length)].map((row) => <tr key={row.row}>
-            <td className="mono">{row.row}</td><td className="mono">{"code" in row ? row.code ?? "—" : "—"}</td>
+            <td className="mono">{row.row}</td><td className="mono">{"code" in row ? row.code ?? "–" : "–"}</td>
             <td className={row.error ? "form-error" : undefined}>{row.error ?? ("warning" in row ? row.warning : undefined) ?? "ผ่าน"}</td>
           </tr>)}
         </tbody></table></div>

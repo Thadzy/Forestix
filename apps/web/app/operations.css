@@ -42,39 +42,24 @@
 .ops-dropzone { padding: 16px; border: 1px dashed var(--slate-300); border-radius: 8px; display: grid; gap: 8px; align-items: center; }
 .ops-dropzone input, .ops-field input[type="file"] { max-width: 100%; }
 .ops-dropzone small { color: var(--slate-500); }
-.ops-split { display: grid; grid-template-columns: 228px minmax(0,1fr); gap: 16px; align-items: start; }
-.ops-side { padding: 12px; display: grid; gap: 12px; }
-.ops-type-filters { display: grid; gap: 2px; }
-.ops-type-filters a { display: flex; justify-content: space-between; gap: 6px; align-items: center; padding: 4px 6px; min-height: 28px; font-size: 13px; border-radius: 6px; }
-.ops-type-filters a[aria-current="page"] { background: var(--forest-100); font-weight: 600; }
-.ops-type-filters a:hover { background: var(--slate-100); }
-.ops-entities { display: flex; flex-wrap: wrap; gap: 4px; }
-.ops-mobile-filter-toggle[data-slot] { display: none; }
 .ops-quota-kpis .kpi-strip { grid-template-columns: repeat(4,minmax(0,1fr)); margin-bottom: 0; }
 @media (min-width: 768px) {
-  .ops-table td[data-label="Txn ID"], .ops-table td[data-label="Ext. Ref"], .ops-table td[data-label="ล็อต"] {
+  .ops-table td[data-label="รหัสรายการ"], .ops-table td[data-label="รหัสอ้างอิง"], .ops-table td[data-label="ล็อต"] {
     min-width: 110px;
-    white-space: nowrap;
   }
 }
-.ops-table td[data-label="Txn ID"] a { overflow-wrap: normal; }
-.ops-table td:has(> .ops-ellipsis), .ops-table td:has(> .status-group) { min-width: 100px; }
+.ops-table td:has(> .status-group) { min-width: 100px; }
 .ops-table td[data-label="วันที่"], .ops-table td[data-label="ตรวจพบ"] { white-space: nowrap; }
-.ops-tag { display: inline-block; border: 1px solid var(--slate-200); border-radius: 999px; padding: 1px 6px; font-size: 12px; color: var(--slate-700); }
-.ops-ellipsis { max-width: 220px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ops-reason { display: block; overflow-wrap: anywhere; }
-.ops-tag.ops-experimental { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
-.ops-entities .ops-tag { white-space: nowrap; }
 .ops-hash { display: flex; gap: 6px; align-items: start; overflow-wrap: anywhere; }
 .ops-hash code { min-width: 0; }
 .ops-chart { height: 220px; width: 100%; }
-.ops-trace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(270px, 360px); gap: 12px; align-items: start; }
-.ops-trace-canvas { height: 480px; }
+.ops-side { padding: 14px 16px; display: grid; gap: 10px; }
+.ops-trace { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+.ops-trace-canvas { height: 392px; }
 .ops-trace-canvas .react-flow { color-scheme: light; }
 .ops-trace-mobile { display: none; }
-.ops-lanes { display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; margin-bottom: 6px; font-size: 12px; }
-.ops-trace-node { width: 200px; min-height: 56px; display: grid; gap: 2px; align-content: center; padding: 7px 9px; background: var(--surface); border: 1px solid var(--slate-300); border-radius: 6px; font-size: 13px; }
-.ops-trace-node > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ops-trace-node { width: 176px; min-height: 52px; display: grid; gap: 2px; align-content: center; padding: 7px 9px; background: var(--surface); border: 1px solid var(--slate-300); border-radius: 6px; font-size: 15px; }
+.ops-trace-node > span { overflow-wrap: anywhere; }
 .ops-trace-node[data-active="true"] { border-color: var(--forest-700); box-shadow: 0 0 0 2px var(--forest-100); }
 .ops-trace-node[data-broken="true"] { border: 1px dashed var(--status-red-fg); background: var(--status-red-bg); color: var(--status-red-fg); }
 .ops-trace-tree { padding: 8px 12px; max-height: 480px; overflow: auto; }
@@ -85,17 +70,13 @@
 .ops-trace-tree .muted { margin-left: 5px; }
 @media (max-width: 1023px) {
   .ops-actions :is(button,a), .ops-filter :is(button,a,input,select), .ops-pager :is(button,a), .ops-tabs a { min-height: 40px; }
-  .ops-trace { grid-template-columns: minmax(0, 1fr); }
-  .ops-type-filters a { min-height: 40px; }
 }
-@media (max-width: 767px) {
+@media (max-width: 1023px) {
   .ops-trace-desktop { display: none; }
   .ops-trace-mobile { display: block; }
   .ops-trace-mode[data-slot] { display: none; }
   .ops-trace-tree { max-height: 325px; }
   .ops-quota-kpis .kpi-strip { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  .ops-mobile-filter-toggle[data-slot] { display: inline-flex; justify-self: start; min-height: 40px; }
-  .ops-anomaly-filter-options[data-open="false"] { display: none; }
   .ops-table { max-height: none; }
   .ops-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .ops-table:has(thead :focus-within) thead { position: static; width: auto; height: auto; clip-path: none; }
@@ -108,12 +89,49 @@
   .ops-table td[data-priority]::before { display: block; color: var(--slate-500); font: 12px/1.5 var(--font-sans); content: attr(data-label); }
   .ops-table td[data-priority] a, .ops-table td[data-primary] a { display: inline-flex; align-items: center; min-height: 40px; }
   .ops-table .numeric { text-align: left; }
-  .ops-table td[data-label="Txn ID"] a { overflow-wrap: anywhere; }
-  .ops-table .ops-ellipsis { white-space: normal; }
   .ops-table td[data-label="ระดับ"] .status-chip { white-space: normal; max-width: 100%; }
-  .ops-form-grid, .ops-split { grid-template-columns: minmax(0,1fr); }
+  .ops-form-grid { grid-template-columns: minmax(0,1fr); }
   .ops-filter > .ops-field:not(.ops-search) { flex: 1 1 138px; }
   .ops-filter select.field { max-width: none; }
   .dialog-content.ops-drawer { padding: 14px 12px; }
-  .ops-trace-canvas { height: 390px; }
 }
+
+.purchasing-page > .ops-filter, .purchasing-page .ops-tabs { margin-bottom: 0; }
+.purchasing-page > .work-actions { justify-content: flex-end; }
+.purchasing-page :is(.ops-filter, .txn-filters) > label { flex: 1 1 104px; }
+.purchasing-page .ops-filter > .ops-search { flex: 2 1 180px; }
+.purchasing-page .ops-filter .field { max-width: none; }
+.purchasing-page .ops-table :is(th, td), .cases-page .review-table :is(th, td) { padding-block: 9px; }
+.case-filters { margin-bottom: 0; }
+.case-filters > label { flex: 1 1 130px; }
+.case-filters .field { max-width: none; }
+.case-detection { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.cases-page .review-table td[data-label="เหตุผล"] { width: 43%; }
+.cases-page .review-table td[data-label="เหตุผล"] strong { font-weight: 500; }
+.cases-page .review-table td[data-label="เหตุผล"] p { margin-top: 2px; }
+.cases-page .review-table td[data-label="อายุเคส"] { white-space: nowrap; }
+.ops-entities { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+@media (min-width: 1150px) {
+  .purchasing-page .txn-filters > label { flex-basis: 0; }
+  .purchasing-page .txn-filters > .ops-search { flex-basis: 55px; }
+  .purchasing-page .txn-filters > label:has(input[type="date"]) { min-width: 132px; }
+}
+@media (max-width: 1023px) {
+  .purchasing-page .ops-table :is(th, td), .cases-page .review-table :is(th, td) { padding-block: 0; }
+  .purchasing-page > .work-actions { justify-content: flex-start; }
+  .ops-trace-tree button { min-height: 40px; }
+  .case-filters.ops-filter > .ops-field { flex-basis: 124px; }
+  .cases-page .review-table td[data-label="เหตุผล"] { width: auto; grid-column: 1 / -1; }
+}
+
+:is(.overview, .plots-page, .case-detail-page, .cases-page, .purchasing-page, .data-page, .reports-page) .empty-state {
+  min-height: 96px; padding: 16px;
+}
+:is(.overview, .plots-page, .case-detail-page, .cases-page, .purchasing-page, .data-page, .reports-page) .empty-state > svg { display: none; }
+:is(.overview, .plots-page, .plot-detail, .map-plot-panel, .case-detail-page, .cases-page, .purchasing-page, .data-page) .status-chip {
+  background: none; border: 0; border-radius: 0; padding: 0; white-space: normal;
+}
+:is(.overview, .plots-page, .plot-detail, .map-plot-panel, .case-detail-page, .cases-page, .purchasing-page, .data-page) .status-chip > svg { display: none; }
+.purchasing-page .ops-trace .ops-side .ops-table { max-height: 264px; }
+.ops-trace-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; }
+.ops-trace-summary > .ops-stack { flex-basis: 100%; margin-bottom: 8px; grid-template-columns: repeat(auto-fit, minmax(200px, max-content)); }

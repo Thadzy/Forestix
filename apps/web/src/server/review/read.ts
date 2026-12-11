@@ -2,18 +2,21 @@ import { and, desc, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import { z } from "zod";
 import { caseTypes } from "../../shared/domain";
 import { reviewAgeDays, reviewStatuses } from "../../shared/review";
-import { legacyFinding, openStatuses } from "../anomaly/service";
+import { anomalyQuery, legacyFinding, openStatuses } from "../anomaly/service";
 import { operatorRoles, orgScope, requireRole, type SessionUser } from "../auth/access";
 import { anomalyCases, caseDecisions, fieldVisits, investigations, mlAnalysisResults, plots, userRoles, users } from "../db/schema";
 import { missing, page, pageQuery, type Reader } from "../domain/context";
 import { registry } from "../domain/data";
+import { matchesPlotDistrict } from "../geo/pilot";
+import type { Entities } from "../anomaly/detectors";
 import { savedImagery } from "../imagery/review-evidence";
 import { latestRisk } from "../risk/service";
 import { feedbackLabel } from "./feedback";
 
 export const queueInput = pageQuery.extend({
   type: z.enum(caseTypes).optional(), risk: z.enum(["LOW", "MEDIUM", "HIGH", "INSUFFICIENT_DATA"]).optional(),
-  status: z.enum(reviewStatuses).optional(), assignee: z.union([z.enum(["none", "mine"]), z.uuid()]).optional(),
+  status: z.enum(["OPEN", ...reviewStatuses, "RESOLVED_FALSE_POSITIVE", "RESOLVED_CONFIRMED"]).optional(),
+  severity: anomalyQuery.shape.severity, district: anomalyQuery.shape.district, assignee: z.union([z.enum(["none", "mine"]), z.uuid()]).optional(),
   age: z.enum(["recent", "older"]).optional(), plotId: z.uuid().optional(),
   limit: pageQuery.shape.limit.default(50),
 });
@@ -38,7 +41,7 @@ function reviewCaseScope(actor: SessionUser, seasonId: string | undefined, inclu
   );
 }
 
-export async function reviewCaseCounts(db: Reader, actor: SessionUser, seasonId: string) {
+export async function reviewCaseCounts(db: Reader, actor: SessionUser, seasonId?: string) {
   const cases = await db.select({ seasonId: anomalyCases.seasonId, type: anomalyCases.type, reasonCode: anomalyCases.reasonCode })
     .from(anomalyCases).where(reviewCaseScope(actor, seasonId));
   const open = cases.filter((row) => !legacyFinding(row));
@@ -51,9 +54,9 @@ export async function reviewQueue(db: Reader, actor: SessionUser, seasonId: stri
   const [cases, reg, risks, names] = await Promise.all([
     db.select({ row: anomalyCases, decisionId: caseDecisions.id }).from(anomalyCases)
       .leftJoin(caseDecisions, and(eq(caseDecisions.caseId, anomalyCases.id), orgScope(caseDecisions.organizationId, actor)))
-      .where(and(reviewCaseScope(actor, seasonId, query.status === "CLOSED"),
+      .where(and(reviewCaseScope(actor, seasonId, query.status === "CLOSED" || query.status?.startsWith("RESOLVED_")),
         query.type ? eq(anomalyCases.type, query.type) : undefined,
-        query.plotId ? eq(anomalyCases.plotId, query.plotId) : undefined,
+        query.severity ? eq(anomalyCases.severity, query.severity) : undefined,
         query.assignee === "none" ? isNull(anomalyCases.assigneeId) :
           query.assignee ? eq(anomalyCases.assigneeId, query.assignee === "mine" ? actor.id : query.assignee) : undefined,
       )),
@@ -65,27 +68,36 @@ export async function reviewQueue(db: Reader, actor: SessionUser, seasonId: stri
   const nameById = new Map(names.map(({ id, name }) => [id, name]));
   const open = new Set<string>(openStatuses);
   const rank = { CRITICAL: 3, HIGH: 2, MEDIUM: 1, LOW: 0 };
-  const rows = cases.filter(({ row }) => !legacyFinding(row)).flatMap(({ row, decisionId }) => {
+  const rows = cases.filter(({ row }) => query.status === "CLOSED" || !legacyFinding(row)).flatMap(({ row, decisionId }) => {
     const status = !open.has(row.status) ? "CLOSED" : decisionId || (row.confirmationProposedBy && !row.confirmedBy)
       ? "AWAITING_CONFIRMATION" : row.status as "NEW" | "TRIAGED" | "IN_INVESTIGATION";
     const age = Math.max(0, Math.floor((today - +row.detectedAt) / dayMs));
     const plot = row.plotId ? metadata.get(row.plotId) : undefined;
     const assessment = row.plotId ? riskByPlot.get(row.plotId) : undefined;
     const risk = assessment?.level ?? (row.severity === "CRITICAL" ? "HIGH" : row.severity);
-    if ((query.status && status !== query.status) || (query.risk && query.risk !== risk)
+    const related = row.relatedEntities as Entities;
+    const matchesStatus = !query.status || query.status === "OPEN" || query.status === status ||
+      (status === "CLOSED" && query.status === row.status);
+    if (!matchesStatus || (query.risk && query.risk !== risk)
+      || (query.plotId && row.plotId !== query.plotId && !related.plotIds?.includes(query.plotId))
+      || (query.district && !related.plotIds?.some((id) => {
+        const relatedPlot = metadata.get(id);
+        return relatedPlot && matchesPlotDistrict(relatedPlot, query.district!);
+      }))
+      || (query.q && ![row.code, row.reasonCode, row.explanationTh].join(" ").toLowerCase().includes(query.q.toLowerCase()))
       || (query.age === "recent" && age >= reviewAgeDays) || (query.age === "older" && age < reviewAgeDays)) return [];
-    return [{ id: row.id, code: row.code, type: row.type, reasonCode: row.reasonCode, plotCode: plot?.code,
-      modelStatus: plot?.model?.modelStatus, assignee: row.assigneeId ? nameById.get(row.assigneeId) : undefined,
-      status, age, risk, score: assessment?.score, severity: rank[row.severity], detectedAt: row.detectedAt }];
+    return [{ id: row.id, code: row.code, type: row.type, reasonCode: row.reasonCode, explanation: row.explanationTh,
+      plotCode: plot?.code, assignee: row.assigneeId ? nameById.get(row.assigneeId) : undefined,
+      status, age, severity: row.severity, detectedAt: row.detectedAt }];
   });
-  rows.sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || b.severity - a.severity ||
-    +a.detectedAt - +b.detectedAt || a.id.localeCompare(b.id));
-  return { ...page(rows, query), people: names };
+  rows.sort((a, b) => rank[b.severity] - rank[a.severity] || +a.detectedAt - +b.detectedAt || a.id.localeCompare(b.id));
+  return { ...page(rows, query), people: names, plots: reg.plots.map(({ id, code }) => ({ id, code }))
+    .sort((a, b) => a.code.localeCompare(b.code)) };
 }
 
 export async function readCase(db: Reader, actor: SessionUser, id: string) {
   const caseId = z.uuid().parse(id);
-  const [[row], visits, [result], officers, names] = await Promise.all([
+  const [[row], visits, [result], officers, names, [investigation]] = await Promise.all([
     db.select().from(anomalyCases).where(and(eq(anomalyCases.id, caseId), orgScope(anomalyCases.organizationId, actor))),
     db.select({ id: fieldVisits.id, visitedOn: fieldVisits.visitedOn, notes: fieldVisits.notes, outcome: fieldVisits.outcome,
       photoType: fieldVisits.photoType, createdBy: fieldVisits.createdBy, createdAt: fieldVisits.createdAt }).from(fieldVisits)
@@ -97,11 +109,13 @@ export async function readCase(db: Reader, actor: SessionUser, id: string) {
       .leftJoin(mlAnalysisResults, and(eq(mlAnalysisResults.id, caseDecisions.modelResultId), orgScope(mlAnalysisResults.organizationId, actor)))
       .where(and(eq(caseDecisions.caseId, caseId), orgScope(caseDecisions.organizationId, actor))),
     activeOfficers(db, actor), people(db, actor),
+    db.select({ id: investigations.id }).from(investigations)
+      .where(and(eq(investigations.caseId, caseId), orgScope(investigations.organizationId, actor))).limit(1),
   ]);
   if (!row) throw missing("ไม่พบเคส");
   const decision = result && { ...result.decision, modelStatus: result.modelStatus, modelMode: result.modelMode,
     modelAt: result.modelAt, label: result.decision.closedAt ? feedbackLabel(result.modelStatus, result.decision.outcome) : null };
-  return { row, visits, decision, officers, names: Object.fromEntries(names.map(({ id, name }) => [id, name])),
+  return { row, visits, decision, officers, investigation, names: Object.fromEntries(names.map(({ id, name }) => [id, name])),
     imagery: savedImagery(row.evidence) };
 }
 

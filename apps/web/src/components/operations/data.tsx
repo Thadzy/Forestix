@@ -2,11 +2,12 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Copy, FileUp, FlaskConical, Plus } from "lucide-react";
+import { Copy, FileUp, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api, json, message, UiError } from "@/components/monitoring/api";
 import { KeyValues, PageHeading } from "@/components/monitoring/ui";
 import { ProvenanceBadge } from "@/components/provenance-badge";
+import { dateOnly } from "@/shared/dates";
 import { districtLabel, quantity, url } from "@/shared/monitoring";
 import { dataTabs, optionsOf, supplierTypes, txnTypes, type DataTab, type Option } from "@/shared/operations";
 import type { DataRecord } from "@/server/domain/data-management";
@@ -98,19 +99,28 @@ export function DataManagement({ tab, result, season, q, options, farmers, canWr
   const [main, label, detail, extra] = columns[tab];
   const describe = (r: DataRecord) => tab === "plots" ? districtLabel(r.label)
     : tab === "transactions" ? txnTypes[r.label as keyof typeof txnTypes] : r.label;
-  const secondary = (r: DataRecord) => tab === "suppliers" && r.detail ? supplierTypes[r.detail as keyof typeof supplierTypes] : r.detail ?? "—";
-  const additional = (r: DataRecord) => ["plots", "transactions", "intakes"].includes(tab) ? quantity(r.extra) : r.extra ?? "—";
+  const secondary = (r: DataRecord) => {
+    if (tab === "suppliers" && r.detail) return supplierTypes[r.detail as keyof typeof supplierTypes];
+    if (tab === "seasons") return dateOnly(r.detail);
+    if (tab === "imports" && r.detail) {
+      const [state, date] = r.detail.split(" · ");
+      return `${state} · ${dateOnly(date)}`;
+    }
+    return r.detail ?? "—";
+  };
+  const additional = (r: DataRecord) => tab === "seasons" ? dateOnly(r.extra)
+    : ["plots", "transactions", "intakes"].includes(tab) ? quantity(r.extra) : r.extra ?? "—";
   function recordUrl(r: DataRecord) {
     if (tab === "plots") return url("/plots/" + r.id, { season });
-    if (tab === "lots") return url("/trace", { season, lot: r.id });
-    if (tab === "transactions" || tab === "intakes") return url("/transactions", { season, txn: r.hrefId ?? r.id });
+    if (tab === "lots") return url("/purchasing", { tab: "trace", season, lot: r.id });
+    if (tab === "transactions" || tab === "intakes") return url("/purchasing", { tab: "transactions", season, txn: r.hrefId ?? r.id });
     return link({ id: r.id, offset: result.offset });
   }
-  return <>
+  return <div className="work-page data-page">
     <PageHeading title="จัดการข้อมูล">
-      {canForestix && <Button variant="outline" onClick={() => setDialog("forestix")}><FlaskConical />นำเข้าผล Forestix</Button>}
+      {canForestix && <Button variant="outline" onClick={() => setDialog("forestix")}>นำเข้าผล Forestix</Button>}
     </PageHeading>
-    <nav className="ops-tabs" aria-label="ชุดข้อมูล">{Object.entries(dataTabs).map(([key, title]) =>
+    <nav className="review-tabs" aria-label="ชุดข้อมูล">{Object.entries(dataTabs).map(([key, title]) =>
       <a key={key} href={url("/data", { tab: key, season })} aria-current={key === tab ? "page" : undefined}>{title}</a>)}</nav>
     <div className="ops-stack">
       <div className="ops-filter">
@@ -152,10 +162,10 @@ export function DataManagement({ tab, result, season, q, options, farmers, canWr
     </OpsDialog>}
     {dialog === "add" && tab !== "imports" && (tab === "intakes" || tab === "transactions"
       ? <TransactionForm options={options} season={season} intakeOnly={tab === "intakes"} onClose={() => setDialog(undefined)}
-        onCreated={(id) => window.location.assign(url("/transactions", { season, txn: id }))} />
+        onCreated={(id) => window.location.assign(url("/purchasing", { tab: "transactions", season, txn: id }))} />
       : <EntityForm tab={tab} options={options} farmers={farmers} season={season}
         onClose={() => setDialog(undefined)} onSaved={() => { setDialog(undefined); setNotice("บันทึกข้อมูลแล้ว"); router.refresh(); }} />)}
     {(dialog === "import" && tab !== "imports" || dialog === "forestix") && <ImportWizard kind={dialog === "forestix" ? "forestix" : tab as Tab}
       onClose={() => setDialog(undefined)} onCommit={() => window.location.reload()} />}
-  </>;
+  </div>;
 }
